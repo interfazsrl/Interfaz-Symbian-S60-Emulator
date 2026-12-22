@@ -2,7 +2,7 @@
 
 <table width="100%">
   <tr>
-    <td><strong>AI WARNING: The development of this project was partially assisted by the AI. Please do not remove the notice if you fork this project<strong></td>
+    <td><strong>AI DISCLAIMER: The development of this project was partially assisted by the AI. Please do not remove the notice if you fork this project<strong></td>
   </tr>
 </table>
 
@@ -28,3 +28,9 @@ Use **Add profile** below the phone list to enter a name and product code. Choos
   <img src="docs/gallery/5800-landscape.jpg" alt="5800 XpressMusic in landscape mode" width="49%">
   <img src="docs/gallery/5800-skin.jpg" alt="5800 XpressMusic skin editor" width="49%">
 </p>
+
+<table width="100%">
+  <tr>
+    <td><strong>Images DISCLAIMER: The phone images were generated using AI, do not use them as standard references.<strong></td>
+  </tr>
+</table>
