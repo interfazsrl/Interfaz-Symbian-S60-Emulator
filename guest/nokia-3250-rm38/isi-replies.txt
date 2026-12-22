@@ -1,0 +1,9 @@
+# RM-38 expects success from the location privacy listener registration.
+# The common BB5 response (01) causes six retries, exit and Starter state 252.
+reply 54 0D 0E 00 00
+# AAMM on 04.60 reads the second word as status. A nonzero value causes
+# AudioServer to fail when it sets up the first PCM stream.
+reply F3 32 33 00 00 00 00 02 00
+# RM-38 asks the DSP for all four playback buffers here instead of using
+# Mdaif control 8. Four big-endian offsets, followed by sizes for 16 frames.
+reply F3 30 31 len=58 00 00 00 00 00 00 00 02 00 00 00 04 00 00 00 06 00 00 00 00 78 00 00 00 3C 00 00 00 14 00 00 00 14 00

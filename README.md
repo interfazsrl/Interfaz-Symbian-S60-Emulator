@@ -1,0 +1,24 @@
+# Interfaz Symbian S60 Emulator
+
+Run Symbian S60 on Windows with [Qembian](https://github.com/emgfc/qembian). Choose from 16 phone profiles or create your own.
+
+[Download for Windows x64](https://github.com/interfazsrl/Interfaz-Symbian-S60-Emulator/releases/latest) | [Engine setup](docs/engine.md)
+
+1. **Extract the ZIP and run `Setup Engine.cmd` before opening the emulator.** It installs QEMU if needed and builds the engine. Stay online until setup finishes. Allow at least 40 GiB of free space.
+2. Download the matching Nokia firmware files used for flashing with Phoenix. ROMs are not included.
+3. Open **Interfaz Symbian S60 Emulator**, select a phone and choose **Import ROM** from the menu. Select the extracted files, confirm the import and click **Start**.
+
+Use **Add profile** below the phone list to enter a name and product code. Choose a similar phone to reuse its controls and firmware file mapping. Compatibility varies by model and firmware.
+
+## Screenshots
+
+<p>
+  <img src="docs/gallery/ngage-notes.jpg" alt="N-Gage Notes" width="49%">
+  <img src="docs/gallery/n93-landscape.jpg" alt="N93 in landscape mode" width="49%">
+  <img src="docs/gallery/808-pureview.jpg" alt="808 PureView menu" width="49%">
+  <img src="docs/gallery/6600-storage.jpg" alt="6600 memory card settings" width="49%">
+  <img src="docs/gallery/7650.jpg" alt="7650 firmware version" width="49%">
+  <img src="docs/gallery/e71.jpg" alt="E71 menu" width="49%">
+  <img src="docs/gallery/5800-landscape.jpg" alt="5800 XpressMusic in landscape mode" width="49%">
+  <img src="docs/gallery/5800-skin.jpg" alt="5800 XpressMusic skin editor" width="49%">
+</p>

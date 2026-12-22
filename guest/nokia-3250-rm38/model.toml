@@ -1,0 +1,203 @@
+# RM-38 XIP, using Qembian N73 Symbian 9.1 platform stand-ins.
+schema = 2
+family = "bb5-s60"
+
+[device]
+id = "nokia-3250-rm38"
+vendor = "Nokia"
+model = "3250"
+type_code = "RM-38"
+aliases = ["3250"]
+market = "global"
+
+[platform]
+os_version = "9.1"
+ui = "s60-3.0"
+personality = "sym91"
+soc = "rap3g"
+
+[firmware]
+default = "04.60"
+container = "fiasco-bb5"
+
+[firmware.identity]
+drivers = []
+no_drivers = ["wlanldd.ldd", "wlanpdd.pdd"]
+
+[firmware.rom]
+base = 0xF8000000
+kernel_data = 0x64000000
+memory_model = "moving"
+paged = false
+
+[board]
+cpu = "arm926"
+ram_mb = 128
+
+ram_mb_real = 64
+
+[board.display]
+width = 176
+height = 208
+native_orientation = "portrait"
+line_pitch = 704
+panel_rows = 208
+caps_words = 23
+touch = false
+
+[board.audio]
+dsp = "rapido"
+ring_units = 16
+streams = "48000/2/24/240,48000/1/24,16000/1/24"
+
+[board.flash]
+size_mb = 128
+[[board.drives]]
+letter = "D"
+local_drive = 0
+kind = "iram"
+flags = "FS_FORMAT_COLD,FS_SYNC_DRIVE"
+
+[[board.drives]]
+letter = "C"
+local_drive = 1
+kind = "nvmem"
+image = "nvmemory.img"
+size = "16M"
+flags = "FS_FORMAT_CORRUPT,FS_SCANDRIVE"
+
+[[board.drives]]
+letter = "E"
+local_drive = 2
+kind = "nvmem2"
+image = "nvmemory2.img"
+size = "1G"
+removable = true
+flags = "FS_FORMAT_CORRUPT,FS_SCANDRIVE"
+
+[hardware]
+wlan = false
+bluetooth = true
+camera = { main_mp = 2.0, front = false, key = "two-stage" }
+fm_radio = true
+gps = false
+accelerometer = false
+slides = []
+leds = ["keypad-backlight", "display-backlight"]
+memory_card = true
+mass_memory_gb = 0
+tv_out = false
+dsp = "rapido"
+gpu = "none"
+
+[kernel]
+baseport = "syborgmv"
+place = "after-firmware"
+patchsets = ["platform", "sym92", "sym91", "policy"]
+
+[kernel.lcd]
+target = "lcd_portrait"
+
+[[standins]]
+name = "bootprops"
+kind = "kext"
+family = "common"
+role = "Initial keypad position from the virtual twist controller"
+config = { props = "100000db/0=0" }
+
+[[standins]]
+name = "iscdriver"
+kind = "ldd"
+family = "nokia-bb5"
+role = "modem link, older ISC naming (IscDriver), channels 0..31; fake CMT peer iscpeer.inl"
+
+[[standins]]
+name = "iscdriverextension"
+kind = "ldd"
+family = "nokia-bb5"
+role = "modem link (IscDriverExtension), channels 32..63"
+
+[[standins]]
+name = "sisadriver"
+kind = "ldd"
+family = "nokia-bb5"
+role = "load-only"
+
+[[standins]]
+name = "iscisimultiplexer"
+kind = "ldd"
+family = "nokia-bb5"
+role = "load-only"
+
+[[standins]]
+name = "custom"
+kind = "ldd"
+family = "nokia-bb5"
+role = "startup mode"
+config = { api = 1 }
+
+[[standins]]
+name = "sosadlserver"
+kind = "ldd"
+family = "nokia-bb5"
+role = "accepts everything"
+
+[[standins]]
+name = "d_display"
+rom_name = "lcd"
+kind = "ldd"
+family = "nokia-bb5"
+role = "RM-38 RLcd shared framebuffer"
+
+[[standins]]
+name = "secldd"
+kind = "ldd"
+family = "nokia-bb5"
+role = "SecEnv"
+
+[[standins]]
+name = "aamdaifdriver"
+kind = "ldd"
+family = "nokia-rapido"
+role = "Audio startup"
+
+[[standins]]
+name = "lightldd"
+kind = "ldd"
+family = "nokia-bb5"
+role = "backlight LDD (H-lightdrv)"
+
+[[standins]]
+name = "lightpdd"
+kind = "pdd"
+family = "nokia-bb5"
+role = "backlight PDD: load-only"
+
+[[standins]]
+name = "mednvmem2"
+kind = "extension"
+family = "common"
+role = "second NVMemory (E:) on local drive 2"
+
+[modem]
+
+[rom]
+code_patches = []
+files = [
+    { rom = "sys/Data/ESTART.TXT", local = "ESTARTCOMP.TXT" },
+    { rom = "sys/Data/ESTARTMAGIC.TXT", local = "ESTARTCOMP.TXT" },
+    { rom = "sys/Data/ESTARTNOMAGIC.TXT", local = "ESTARTCOMP.TXT" },
+]
+
+[gl]
+impl = "none"
+
+[milestones]
+idle = "SysAp::SysAp sets 101f8766/41 = 203"
+
+[props]
+startup = { category = 0x101F8766, state = 0x41, ui_phase = 0x4 }
+
+[status]
+level = "L0"
+open = ["No physical fax transport or twist sensor on this virtual board"]

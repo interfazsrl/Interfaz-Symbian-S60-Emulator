@@ -1,0 +1,4 @@
+# S60 3.0 startup expects success for the privacy listener.
+reply 54 0D 0E 00 00
+# Supply a locally administered virtual address to the WLAN service.
+reply 1B 23 24 00 01 00 93 00 00 02 00

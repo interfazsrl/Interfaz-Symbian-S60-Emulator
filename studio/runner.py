@@ -1,0 +1,338 @@
+from pathlib import Path
+import stat,queue,struct,time,shlex,json,zlib,logging
+import paramiko
+from PySide6.QtCore import Signal,QThread
+from PySide6.QtGui import QImage
+import machine
+from .devices import ROOT,DATA
+from .skins import save_json
+from .memory import phone_mb, storage_mb
+from .variants import active, variant_id, route, roles
+import socket
+import threading
+import secrets
+from concurrent.futures import ThreadPoolExecutor
+from base64 import b64encode
+from PySide6.QtCore import QBuffer, QIODevice, Qt
+
+CAMERA_MODELS = frozenset(('nokia3650','nokia7650','nokia6600','nokia6630','nokian70'))
+
+def _sensor_jpeg(image):
+    """Center crop to the 4:3 sensor. Run outside the GUI thread."""
+    scaled = image.scaled(640, 480, Qt.KeepAspectRatioByExpanding, Qt.SmoothTransformation)
+    frame = scaled.copy((scaled.width()-640)//2, (scaled.height()-480)//2, 640, 480)
+    buffer = QBuffer()
+    buffer.open(QIODevice.WriteOnly)
+    if not frame.save(buffer, 'JPEG', 86):
+        return ''
+    return b64encode(buffer.data()).decode('ascii')
+
+def connect():
+    # Most requests are folder changes on an already running device. Open
+    # one authenticated connection instead of probing the SSH banner twice.
+    try:
+        return machine.connect()
+    except (socket.error,EOFError,paramiko.SSHException):
+        machine.up()
+    last=None
+    for _ in range(22):
+        try:
+            return machine.connect()
+        except (socket.error,EOFError,paramiko.SSHException) as exc:
+            last=exc;time.sleep(1)
+    raise RuntimeError('Cannot connect to the local engine. '+str(last))
+
+def publish_helper(sftp,source,remote):
+    # An open card browser and a starting virtual phone can share helpers.
+    # Commit the whole script atomically so concurrent readers never see an
+    # empty or partly uploaded module.
+    temp=remote+'.'+secrets.token_hex(10)+'.tmp'
+    try:
+        sftp.put(str(source),temp)
+        sftp.posix_rename(temp,remote)
+    except Exception:
+        try:sftp.remove(temp)
+        except OSError:pass
+        raise
+
+def poweroff():
+    try:
+        with machine.connect() as c:
+            _,out,_=c.exec_command('sudo /usr/bin/systemctl poweroff',timeout=6)
+            out.read()
+    except Exception:logging.exception('Shutdown')
+
+class Runner(QThread):
+    camera_ready=Signal(bool)
+    frame=Signal(QImage)
+    message=Signal(str)
+    failed=Signal(str)
+    success=Signal(str)
+    install_ready=Signal(bool)
+    install_error=Signal(str)
+    def __init__(self,model,action='run',pairs=None):
+        super().__init__()
+        self.model=model;self.action=action;self.pairs=pairs or []
+        self.version,self.variant=(model.version,'') if action=='build' else active(model)
+        self.engine,self.instance=route(model,self.version,self.variant)
+        self.storage=storage_mb(model)
+        self.memory=phone_mb(model) if action=='run' else 0
+        self.pending=queue.SimpleQueue()
+        self.wake=threading.Event()
+        self.stopping=False
+        self.camera_available=False
+        self._camera_lock=threading.Lock()
+        self._sensor=None
+        self.available=False
+        self.diagnostic=b''
+    def camera_frame(self,image):
+        with self._camera_lock:
+            if not self.camera_available or self.stopping:return False
+            if image is None:
+                self._sensor=None
+                self.send('camera','')
+            elif image.isNull():return False
+            else:
+                self._sensor=QImage(image)
+                self.wake.set()
+        return True
+    def _camera_update(self,channel):
+        with self._camera_lock:
+            image,self._sensor=self._sensor,None
+        if image is not None and not self.stopping and self.camera_available:
+            payload=_sensor_jpeg(image)
+            channel.sendall((json.dumps(['camera',payload])+'\n').encode())
+    def install(self,path):
+        if self.stopping or not self.available or self.action!='run' or self.model.legacy:return False
+        path=Path(path)
+        if path.suffix.lower() not in ('.sis','.sisx') or not path.is_file():
+            raise ValueError('Choose an existing SIS or SISX file.')
+        if not 0<path.stat().st_size<=268435456:
+            raise ValueError('Choose a non-empty package up to 256 MB.')
+        self.available=False
+        self.install_ready.emit(False)
+        self.send('stage',path)
+        return True
+    def stage(self,ssh,path):
+        name='ifz_'+secrets.token_hex(10)+path.suffix.lower()
+        remote='engine/build/instances/'+self.instance+'/'+name
+        with ssh.open_sftp() as s:
+            def progress(sent,total):
+                if self.stopping:raise InterruptedError('Phone stopped.')
+            try:
+                s.get_channel().settimeout(30)
+                s.put(str(path),remote,callback=progress)
+            except Exception:
+                try:s.remove(remote)
+                except OSError:pass
+                raise
+        return name
+    def read_notifications(self,data):
+        lines=(self.diagnostic+data).split(b'\n')
+        self.diagnostic=lines.pop()[-8192:]
+        for line in lines:
+            if not line.startswith(b'STUDIO ') or self.stopping:continue
+            try:event,value=json.loads(line[7:])
+            except (TypeError,ValueError):continue
+            if event=='storage' and isinstance(value,list) and len(value)==2 and all(type(n) is int and 0<=n<=65536 for n in value):
+                try:
+                    state=json.loads(self.model.state.read_text(encoding='utf-8'))
+                    if (isinstance(state,dict) and active(self.model)==(self.version,self.variant)
+                            and state.get('storage_defaults')!=value):
+                        save_json(self.model.state,dict(state,storage_defaults=value))
+                except (ValueError,OSError):pass
+            if event=='ready':
+                self.available=bool(value)
+                self.install_ready.emit(self.available)
+            if event=='camera' and self.model.engine in CAMERA_MODELS:
+                self.camera_available=value is True and not self.stopping
+                self.camera_ready.emit(self.camera_available)
+            if event=='message':self.message.emit(str(value))
+            if event=='error':self.install_error.emit(str(value))
+    def send(self,*v):
+        self.pending.put(v)
+        self.wake.set()
+    def stop(self):
+        if not self.stopping:self.send('quit')
+        self.stopping=True
+    def upload(self,ssh):
+        with ssh.open_sftp() as s:
+            publish_helper(s,ROOT/'bridge.py','engine/studio-bridge.py')
+            publish_helper(s,ROOT/'studio_nand.py','engine/studio_nand.py')
+            if self.action=='build':
+                publish_helper(s,ROOT/'studio_product.py','engine/studio_product.py')
+            if self.action=='run' and not self.model.legacy:
+                publish_helper(s,ROOT/'studio_touch.py','engine/studio_touch.py')
+                if self.model.board_code=='RM-530':
+                    publish_helper(s,ROOT/'guest/keyboard_e72.py','engine/keyboard_e72.py')
+                if self.model.board_code=='RM-55':
+                    publish_helper(s,ROOT/'guest/hinge93.py','engine/hinge93.py')
+            if self.action!='build':
+                helper='studio_card.py' if self.model.legacy else 'studio_storage.py'
+                publish_helper(s,ROOT/helper,'engine/'+helper)
+            if self.action=='build' and self.model.board_code in ('RM-38','RM-132'):
+                publish_helper(s,ROOT/'guest/arm926.py','engine/arm926.py')
+            if self.model.legacy and self.action in ('build','run'):
+                publish_helper(s,ROOT/'studio_variants_legacy.py','engine/studio_variants_legacy.py')
+                if self.action=='run' and self.model.engine in CAMERA_MODELS:
+                    for helper in ('camera_engine.py','camera_frame.h'):
+                        publish_helper(s,ROOT/'guest'/helper,'engine/'+helper)
+            elif self.action=='build' and self.model.board_code in ('RM-38','RM-55'):
+                n93=self.model.board_code=='RM-55'
+                board='nokia-n93-rm55' if n93 else 'nokia-3250-rm38'
+                base='engine/models/'+board
+                try:s.mkdir(base)
+                except OSError:
+                    if not stat.S_ISDIR(s.stat(base).st_mode):raise
+                extra='runtimefeatures.txt' if n93 else 'lcd3250.cpp'
+                for f in ('model.toml','ESTARTCOMP.TXT','isi-replies.txt','keymap.toml',extra):
+                    publish_helper(s,ROOT/'guest'/board/f,base+'/'+f)
+                if n93:
+                    publish_helper(s,ROOT/'guest'/board/'lcd_n93.mmp','engine/src/standins/lcd/lcd_n93.mmp')
+                    for f in ('thermal93.mmp','thermal93.cpp'):
+                        publish_helper(s,ROOT/'guest'/board/f,'engine/src/standins/bootprops/'+f)
+                helpers=('build93.py','xip93.py') if n93 else ('build3250.py','xip3250.py')
+                for f in helpers:
+                    publish_helper(s,ROOT/'guest'/f,'engine/'+f)
+            elif self.action=='build' and self.variant:
+                publish_helper(s,ROOT/'studio_modern.py','engine/studio_modern.py')
+                if self.model.board_code=='RM-807':
+                    publish_helper(s,ROOT/'guest/build_khr.sh','engine/studio-khr.sh')
+            if self.action=='run' and (not self.model.legacy or self.model.engine=='nokian70'):
+                try:s.mkdir('engine/studio-guest')
+                except OSError:
+                    if not stat.S_ISDIR(s.stat('engine/studio-guest').st_mode):raise
+                if self.model.engine=='nokian70':
+                    s.put(str(ROOT/'guest/build_n70.py'),'engine/studio-guest/build_n70.py')
+                else:
+                    for helper in ('icon_color.py','icon_pixmap.py','icon_raster.py'):
+                        publish_helper(s,ROOT/'guest'/helper,'engine/'+helper)
+                    publish_helper(s,ROOT/'guest/build_icons.py','engine/studio_icons.py')
+                    publish_helper(s,ROOT/'guest/startup_rom.py','engine/studio_startup.py')
+                    for name in ('studio_live.py','studio_memory.py'):
+                        s.put(str(ROOT/name),'engine/'+name)
+                    for name in ('build.sh','open_package.cpp'):
+                        s.put(str(ROOT/'guest'/name),'engine/studio-guest/'+name)
+            if not self.pairs:return
+            base=('incoming/' if self.action=='build' else 'packages/')+self.instance
+            for folder in (base.split('/')[0],base):
+                try:s.mkdir(folder)
+                except OSError:
+                    if not stat.S_ISDIR(s.stat(folder).st_mode):raise
+            for f in s.listdir_attr(base):
+                if stat.S_ISREG(f.st_mode):s.remove(base+'/'+f.filename)
+            for path,name in self.pairs:
+                if Path(name).name!=name or '/' in name or name in ('.','..'):raise ValueError('Invalid name')
+                self.message.emit('Local transfer   /   '+name)
+                s.put(str(path),base+'/'+name)
+    def job(self,ssh):
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            try:self.stream(ssh,pool)
+            finally:
+                self.stopping=True
+                self.available=False
+                self.camera_available=False
+                self._sensor=None
+    def select_build(self):
+        # Never route a different language or build into an existing phone's drives.
+        try:
+            original=self.model.stock_match([p for p,_ in self.pairs])
+        except ValueError:
+            original=None
+        # These boards need per-import files even for the example pack.
+        if self.model.template or self.model.board_code in ('RM-38','RM-55','RM-807') or original!=self.pairs or self.version!=self.model.version:
+            self.variant=variant_id(self.model,self.version,self.pairs)
+        self.engine,self.instance=route(self.model,self.version,self.variant)
+    def stream(self,ssh,pool):
+        if self.action=='build':self.select_build()
+        self.upload(ssh)
+        if self.stopping:return
+        action=self.action;model=self.model
+        self.message.emit({'run':'Starting Symbian...','build':'Checking firmware and building the image...','package':'Copying to the virtual memory card...','photo':'Sending photo to the virtual memory card...'}[action])
+        channel=ssh.get_transport().open_session()
+        args=['python3','-u','studio-bridge.py',action,self.engine,self.instance]
+        if action!='build':args.extend(map(str,(self.memory,*self.storage)))
+        if action=='build':
+            files={role:name for (role,_),(_,name) in zip(roles(model),self.pairs)}
+            args.append(json.dumps(files,separators=(',',':')))
+            if model.template and not model.legacy:args.append(model.code)
+        channel.exec_command('cd engine && '+shlex.join(args))
+        buf=bytearray();diag=b'';ending=None;transfer=None
+        while True:
+            if action=='run':
+                if transfer and transfer.done():
+                    if not self.stopping:
+                        try:
+                            token=transfer.result()
+                            self.send('install',token)
+                        except Exception as exc:
+                            self.available=True
+                            self.install_ready.emit(True)
+                            self.install_error.emit('Could not send this file. '+str(exc))
+                    transfer=None
+                while not self.pending.empty():
+                    item=self.pending.get()
+                    if item[0]=='stage':
+                        if not self.stopping:transfer=pool.submit(self.stage,ssh,item[1])
+                        continue
+                    channel.sendall((json.dumps(item)+'\n').encode())
+                    if item[0]=='quit':ending=time.monotonic()+35
+                if self.camera_available:self._camera_update(channel)
+            if channel.recv_stderr_ready():
+                data=channel.recv_stderr(32768)
+                if action=='run':self.read_notifications(data)
+                diag=(diag+data)[-16384:]
+            if channel.recv_ready():
+                b=channel.recv(131072)
+                if action=='run':
+                    buf.extend(b)
+                    latest=None
+                    while len(buf)>=8:
+                        w,h,n=struct.unpack_from('!HHI',buf)
+                        if not (0<w<=2048 and 0<h<=2048 and n<=18_000_000):raise RuntimeError('Invalid frame.')
+                        if len(buf)<n+8:break
+                        latest=w,h,buf[8:n+8];del buf[:n+8]
+                    if latest:
+                        w,h,data=latest
+                        raw=zlib.decompress(data)
+                        if len(raw)!=4*w*h:raise RuntimeError('Incomplete image.')
+                        self.frame.emit(QImage(raw,w,h,4*w,QImage.Format_RGB32).copy())
+                else:diag=(diag+b)[-16384:]
+                continue
+            if channel.exit_status_ready() and not channel.recv_stderr_ready():break
+            if ending and time.monotonic()>ending:raise TimeoutError('The phone took too long to stop.')
+            if action=='run':
+                # Dispatch keys immediately even while the screen is static.
+                self.wake.wait(.004)
+                self.wake.clear()
+            else:self.msleep(60)
+        code=channel.recv_exit_status()
+        if code!=0 or (action=='run' and not self.stopping):
+            _,out,_=ssh.exec_command('tail -n 25 '+self.instance+'.log',timeout=6)
+            detail=out.read().decode(errors='replace')+'\n'+diag.decode(errors='replace')
+            (DATA/'last-error.txt').write_text(detail,encoding='utf-8')
+            latest=detail.rsplit(' python3 tools/sydb/sydb.py --instance ',1)[-1]
+            if 'No space left on device' in latest:
+                raise RuntimeError('The local emulator disk is full. Free space in the emulator before retrying. See .local/last-error.txt for details.')
+            if action=='build':
+                cause=next((x for x in reversed(detail.split('Traceback')[0].splitlines()) if x.strip()),'')
+                if 'ModuleNotFoundError:' in detail:cause=detail.split('ModuleNotFoundError:')[-1].splitlines()[0]
+                raise RuntimeError('Could not import '+model.code+'. '+cause[-230:]+'\nSee .local/last-error.txt for details.')
+            raise RuntimeError('Operation failed. See .local/last-error.txt for details.\n'+detail.strip()[-580:])
+        if action=='build':
+            save_json(model.state,dict(model=model.engine,firmware=self.version,variant=self.variant,files=[n for _,n in self.pairs]))
+        if action=='photo':self.success.emit(r'Photo saved to E:\Images. Open it in Symbian File manager.')
+        elif action=='package':self.success.emit('Open the package in E:\\Install using Symbian File manager.')
+        elif action=='build':self.success.emit('Firmware '+self.version+' is ready for '+model.display_name+'.')
+    def run(self):
+        try:
+            if self.action=='build' and not self.model.engine:
+                from .rom_library import store
+                store(self.model,self.version,self.pairs,self.message.emit)
+                self.success.emit(f'Firmware {self.version} imported. No emulated board for {self.model.code} yet.')
+                return
+            self.message.emit('Starting local engine...')
+            with connect() as ssh:self.job(ssh)
+        except Exception as e:
+            logging.exception('Session')
+            self.failed.emit(str(e))

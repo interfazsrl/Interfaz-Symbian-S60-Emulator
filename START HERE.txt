@@ -1,0 +1,14 @@
+Interfaz Symbian S60 Emulator for Windows x64
+
+Run Setup Engine.cmd before opening the emulator for the first time.
+
+1. Extract the entire ZIP to a writable drive with at least 40 GiB free.
+2. Double-click Setup Engine.cmd. Approve the Windows prompt if QEMU is missing.
+   Stay online and wait until setup says you can open the emulator.
+3. Open Interfaz Symbian S60 Emulator.exe and choose a phone.
+4. Choose Import ROM from the menu next to Start. Select the extracted firmware
+   files used for flashing your phone with Nokia Phoenix. ROMs are not included.
+5. Click Start. Open Help from the menu for controls and more options.
+
+Keep the .local folder with the app. It contains your engine and phone data.
+For setup details and optional SDK support, see docs/engine.md.

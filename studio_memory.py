@@ -1,0 +1,117 @@
+"""Per-phone board memory for the next Qembian cold boot.
+
+Only the constants are used by the desktop UI. The bridge calls configure()
+in the guest after stopping the phone. Qembian uses the same board.ram_mb
+for the QEMU machine, shared memory backend and guest bootstrap.
+"""
+from copy import deepcopy
+import os
+from pathlib import Path
+import shutil
+from tempfile import TemporaryDirectory
+import warnings
+
+
+# Board allocation in MiB. The OS reserves some of this for its own use.
+_FIXED_MB = {
+    'ngage': 16, 'ngageqd': 16, 'nokia3650': 16, 'nokia7650': 16, 'nokia6600': 16,
+    'nokian70': 128, 'nokia6630': 64,
+}
+DEFAULT_MB = {
+    **_FIXED_MB,
+    'nokia-n95-8gb-rm320': 168,
+    'nokia-n73-rm132': 68,
+    'nokia-3250-rm38': 128,
+    'nokia-n93-rm55': 128,
+    'nokia-n95-rm159': 168,
+    'nokia-e71-rm346': 146,
+    'nokia-e72-rm530': 172,
+    'nokia-5800-rm356': 172,
+    'nokia-808-rm807': 548,
+}
+MAX_MB = 1024
+
+
+def _check_space(mb):
+    try:
+        free = shutil.disk_usage('/dev/shm').free
+    except OSError as exc:
+        raise ValueError('Unable to check shared memory in the emulator. Choose Default RAM.') from exc
+    if free < mb * 1024 * 1024:
+        raise ValueError(f'The emulator needs {mb} MiB in /dev/shm. Only {free // (1024 * 1024)} MiB '
+                         'is free. Choose a smaller size or Default RAM.')
+
+
+def _verify(instance, inst, expected):
+    actual = instance.profile(inst)['board']['ram_mb']
+    if type(actual) is not int or actual != expected:
+        raise ValueError('The emulator profile does not match the selected RAM size.')
+
+
+def configure(name, model, mb):
+    """Apply a custom allocation, or remove only the RAM override for 0."""
+    # Firmware overlays share a board but own separate instances and drives.
+    # Retain the full engine ID for the instance and drive ownership checks.
+    board_id, separator, profile = model.partition('@')
+    if board_id not in DEFAULT_MB or (separator and (not profile or board_id in _FIXED_MB)):
+        raise ValueError('Unknown phone memory profile.')
+    default = DEFAULT_MB[board_id]
+    if type(mb) is not int or (mb != 0 and not default <= mb <= MAX_MB):
+        raise ValueError(f'Choose Default RAM or a whole number from {default} to {MAX_MB} MiB.')
+    if model in _FIXED_MB:
+        if mb:
+            raise ValueError('This phone has fixed RAM.')
+        return default
+
+    import instance  # Qembian tools are available only in the guest.
+    original = instance.read(instance.valid_name(name))
+    if original.get('name') != name or instance.device_id(original) != model:
+        raise ValueError('The selected phone does not match this emulator instance.')
+    directory = Path(original['_dir'])
+    mark = directory / 'device'
+    if mark.exists() and mark.read_text(encoding='utf-8').strip() != model:
+        raise ValueError('The saved drives belong to a different phone profile.')
+    if instance.running(original):
+        raise ValueError('Stop the virtual phone before changing RAM.')
+    if mb:
+        _check_space(mb)
+
+    effective = mb or default
+    candidate = deepcopy(original)
+    overrides = candidate.setdefault('overrides', {})
+    if not isinstance(overrides, dict) or not isinstance(overrides.get('board', {}), dict):
+        raise ValueError('Invalid board settings in instance.toml.')
+    board = overrides.setdefault('board', {})
+    previous = board.get('ram_mb', default)
+    if mb:
+        board['ram_mb'] = mb
+    elif 'ram_mb' in board:
+        del board['ram_mb']
+        if not board:
+            del overrides['board']
+        if not overrides:
+            del candidate['overrides']
+    else:
+        _verify(instance, original, effective)
+        return effective
+    if candidate == original:
+        _verify(instance, original, effective)
+        return effective
+
+    # The vendor serializer writes a specific set of TOML fields. Check a
+    # staged round trip before replacing the config, preserving future fields
+    # by refusing a lossy update. Drives and saved sessions stay in place.
+    with TemporaryDirectory(prefix='.memory-', dir=directory) as staging:
+        candidate['_dir'] = staging
+        instance.write(candidate)
+        saved = instance.read(staging)
+        if saved != candidate:
+            raise ValueError('The emulator cannot preserve all existing phone settings. RAM is unchanged.')
+        _verify(instance, saved, effective)
+        if previous != effective and any((directory / 'snaps').glob('*/state.bin')):
+            warnings.warn('Saved snapshots require their original RAM size. Select it before restoring '
+                          'a snapshot.', RuntimeWarning, stacklevel=2)
+        if instance.running(original) or instance.read(name) != original:
+            raise ValueError('The phone started or its settings changed. Stop the phone and try again.')
+        os.replace(Path(staging) / 'instance.toml', directory / 'instance.toml')
+    return effective

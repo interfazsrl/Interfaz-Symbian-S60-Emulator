@@ -1,0 +1,217 @@
+# Nokia E72 (RM-530): scaffolded from nokia-n79-rm348 on 2026-11-10 (docs/adding-a-device.md); values not yet checked on
+# this phone are the base model's.
+schema = 2
+family = "bb5-s60"                         # platform/families/bb5-s60.toml, merged under this file
+
+[device]
+id = "nokia-e72-rm530"
+vendor = "Nokia"
+model = "E72"
+type_code = "RM-530"
+aliases = ["e72"]
+market = "global"
+
+[platform]
+os_version = "9.3"
+ui = "s60-3.2"                             # S60 3rd Edition Feature Pack 2
+personality = "sym92"                      # [V] 9.3's EUSER stub sequence and shape equal the N95's 9.2 ones, the
+                                           # kernels' exec handlers copy the same sizes (exec_sizes.py): no own map needed
+soc = "rapido"                             # karap.dll, RAP3NAND partition [V names]; ARM11 [I]
+
+[firmware]
+default = "091.003"
+sdk_lib = "~/work/S60_3rd_FP2_SDK_v1.1/epoc32/release/armv5/lib"   # import-library ordinals for syb_sym names
+container = "fiasco-bb5"
+
+[firmware.rom]
+base = 0x80000000                          # [V] multiple memory model
+kernel_data = 0xC8000000
+memory_model = "multiple"
+paged = true
+
+# ---------------------------------------------------------------------------------------------
+[board]
+cpu = "arm1176"                            # ARMv6K: EUSER reads TPIDRURW (mrc p15,0,r,c13,c0,2) [V KERN-EXEC 3 on arm1136-r2]
+ram_mb = 172                               # 128 MB on the phone [I: spec sheet] + the unpaged 43.9 MB core image
+ram_mb_real = 128
+
+[board.display]
+width = 320                                # wsini.ini SCR_WIDTH1/HEIGHT1 = 320x240 at rotation 0 ("landscape display") [V]
+height = 240
+native_orientation = "portrait"            # the panel is upright at rotation 0 (320 wide): no controller rotation
+line_pitch = 1280                          # 320 px x 4 bytes
+panel_rows = 240
+caps_words = 27                            # r_display: CDisplayDriver 0x84 bytes, caps at +0x18, 0x6C bytes [V]
+touch = false
+
+[board.audio]
+dsp = "rapido"                             # RAPIDO DSP model: aamdaifdriver + the ISC peer's F3 replies
+ring_units = 16                            # DSP ring per stream (docs/devices/nokia-n8-rm596/rapido-audio.md)
+streams = "48000/2/24/240,48000/1/24,16000/1/24"   # stream type -> PCM format: without it the ring stays unbound and the phone is silent (bug 2026-11-17); type 0 as the N8 and 5230 [I for this phone]
+
+
+[board.flash]
+size_mb = 256                              # board.flash: the flash window medrofs serves the ROFS images from   # ROFS 150 MB (compose 2026-11-10)
+[[board.drives]]
+letter = "D"
+local_drive = 0
+kind = "iram"
+flags = "FS_FORMAT_COLD,FS_SYNC_DRIVE"
+
+[[board.drives]]
+letter = "C"
+local_drive = 1
+kind = "nvmem"
+image = "nvmemory.img"
+size = "64M"
+flags = "FS_FORMAT_CORRUPT,FS_SCANDRIVE"
+
+[[board.drives]]
+letter = "E"
+local_drive = 2
+kind = "nvmem2"
+image = "nvmemory2.img"
+size = "1G"
+removable = true
+flags = "FS_FORMAT_CORRUPT,FS_SCANDRIVE"
+
+[[board.drives]]
+letter = "Z"
+local_drive = 9                            # ROFS1 (ESTARTCOMP "Z: 9 EROFS ROFS 0 FS_COMPOSITE" x3) [V]
+kind = "composite"
+flags = "FS_COMPOSITE"
+
+[[board.drives]]
+letter = "Z"
+local_drive = 10                           # ROFS2
+kind = "composite"
+flags = "FS_COMPOSITE"
+
+[[board.drives]]
+letter = "Z"
+local_drive = 11                           # ROFS3
+kind = "composite"
+flags = "FS_COMPOSITE"
+
+# ---------------------------------------------------------------------------------------------
+[hardware]
+wlan = true                                # wlanldd/wlanpdd in the core [V]
+bluetooth = true
+camera = { main_mp = 5, front = true, key = "two-stage" }   # camldd/campdd/camsecondarypdd [V]; 5 MP [I spec]
+fm_radio = true
+gps = true                                 # [I spec]
+accelerometer = true                       # accelerometerldd/pdd [V]
+slides = []                                # candybar
+leds = ["keypad-backlight", "display-backlight"]
+memory_card = true
+mass_memory_gb = 0
+tv_out = true                              # [I]
+dsp = "rapido"                             # audio DSP in the RAPIDO baseband [V: aamdaif.dll, F3 ISI]
+gpu = "none"
+
+# ---------------------------------------------------------------------------------------------
+[kernel]
+baseport = "syborg6k"                      # multiple model + ARM1176 kernel (tools/baseport_variant.py): switches TPIDRURW
+place = "after-firmware"                   # our kernel side (to 0x8031xxxx) does not fit below the user side (0x80274B50)
+patchsets = ["platform", "sym92", "policy"]
+missing_drivers = ["karap.dll", "keypad_exp.dll", "minkda.ldd", "esound.ldd", "accelerometerldd.ldd",
+                   "accelerometerpdd.pdd", "naviscrollldd.ldd", "naviscrollpdd.pdd", "camldd.ldd", "campdd.pdd",
+                   "camsecondarypdd.pdd", "wlanldd.ldd", "wlanpdd.pdd", "pltwlanpdd.pdd", "bc02.ldd", "bc02_uart1.pdd",
+                   "medsd.pdd", "mobilecrashdriver.ldd", "tcldd.ldd", "tracecoreostldd.ldd", "rebootdriver.ldd"]
+
+[kernel.lcd]
+target = "lcd_portrait"
+
+[[standins]]
+name = "isaaccessldd"
+kind = "ldd"
+family = "nokia-bb5"
+role = "ISA Access (IADDriver): the fake modem on IscApi channels 0..63 (iscpeer.inl, ISC_ISA_ACCESS); this firmware has isaaccessldd, not the ISC drivers [V kernel-drivers.txt]"
+
+[[standins]]
+name = "custom"
+kind = "ldd"
+family = "nokia-bb5"
+role = "startup mode"
+
+[[standins]]
+name = "d_display"
+kind = "ldd"
+family = "nokia-omap2"
+role = "DisplayDriver (board config: 27 caps words, portrait panel, 960-byte stride)"
+config = { panel = 1 }                     # the panel shows only what ctl 9/8 posted, as the real driver (2026-11-13: half-drawn redraws blinked)
+
+[[standins]]
+name = "secldd"
+kind = "ldd"
+family = "nokia-bb5"
+role = "SecEnv"
+
+[[standins]]
+name = "lightldd"
+kind = "ldd"
+family = "nokia-bb5"
+role = "backlight LDD"
+
+[[standins]]
+name = "lightpdd"
+kind = "pdd"
+family = "nokia-bb5"
+role = "backlight PDD: load-only"
+
+[[standins]]
+name = "aamdaifdriver"
+kind = "ldd"
+family = "nokia-rapido"
+role = "MdaifDriver (RAPIDO audio): start-up controls 5/2/10/7/6, silent (docs/devices/nokia-5730-rm465/rapido-audio.md)"
+
+[[standins]]
+name = "dvfs_interface"
+kind = "ldd"
+family = "nokia-omap2"
+role = "performance levels: every request completes KErrNone (H-dvfs)"
+
+[[standins]]
+name = "usbaudiodriver"
+kind = "ldd"
+family = "common"
+role = "USB audio driver: channel opens, requests stay pending (no USB audio device)"
+
+[[standins]]
+name = "medrofs"
+kind = "extension"
+family = "common"
+role = "ROFS1/2/3 from the flash window on local drives 9/10/11 (header version 2)"
+
+[[standins]]
+name = "mednvmem2"
+kind = "extension"
+family = "common"
+role = "second NVMemory (E:) on local drive 2"
+
+# ---------------------------------------------------------------------------------------------
+[modem]
+# SIM_IND 09 EF {05 06} for SAStartupService: SAServer asks SIM_STATUS (C0, gets 06 = no SIM) at system
+# state 103 and then waits: send it after that reply, on channel 35 only; the TSY (channel 7) panics on this short layout
+# (docs/devices/nokia-5730-rm465/sim-state.md)
+indications = [{ res = 0x09, msg = 0xEF, data = "05 06", channel = 35, after = "09 C0" }]
+# SIM_STATUS service 01 = SIM lock / autolock: SAStartupService 0x80955ea6 maps 8/9/10/1 to its results
+# 108..111 and leaves anything else (06) unanswered; 01 = OK (no lock) [V branch table, I meaning]
+sim_service_status = { "0x01" = 0x01 }
+
+[rom]
+code_patches = []
+files = [{ rom = "Sys/Data/ESTARTCOMP.TXT", local = "ESTARTCOMP.TXT" }]
+
+[gl]
+impl = "none"
+
+[milestones]
+idle = "Startup::startup sets 101f8766/46 = 104"    # [V] UI phase all done: home screen (after the first-boot queries)
+
+[props]
+startup = { category = 0x101F8766, state = 0x41, ui_phase = 0x46 }
+
+[status]
+level = "L0"
+updated = "2026-11-10"

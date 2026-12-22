@@ -1,0 +1,362 @@
+# RM55PE110034 keypad.dll contains the 5x5 keypad matrix. Joystick and
+# camera trigger events use separate inputs. Inferred roles are marked I.
+schema = 1
+device = "nokia-n93-rm55"
+
+[aliases]
+select = "ok"
+back = "rsk"
+
+[[keys]]
+key = "lsk"
+label = "LSK"
+scancode = "EStdKeyDevice0"
+host = ["f5"]
+set1 = 0x3f
+group = "front"
+row = 0
+col = 0
+
+[[keys]]
+key = "rsk"
+label = "RSK"
+scancode = "EStdKeyDevice1"
+host = ["f7"]
+set1 = 0x41
+group = "front"
+row = 0
+col = 2
+
+[[keys]]
+key = "menu"
+label = "Menu"
+scancode = "EStdKeyApplication0"
+host = ["f8"]
+set1 = 0x42
+group = "front"
+row = 1
+col = 0
+
+[[keys]]
+key = "multimedia"
+label = "Multimedia"
+scancode = "EStdKeyApplication6"
+host = ["f20"]
+set1 = 0x5a
+group = "front"
+row = 1
+col = 2
+
+[[keys]]
+key = "call"
+style = "call"
+label = "Call"
+scancode = "EStdKeyYes"
+host = ["f2"]
+set1 = 0x3c
+group = "front"
+row = 2
+col = 0
+
+[[keys]]
+key = "end"
+style = "end"
+label = "End"
+scancode = "EStdKeyNo"
+host = ["f3"]
+set1 = 0x3d
+group = "front"
+row = 2
+col = 2
+
+[[keys]]
+key = "edit"
+label = "Edit (pencil)"
+scancode = "EStdKeyLeftShift"
+host = ["f1"]
+set1 = 0x3b
+group = "front"
+row = 3
+col = 0
+
+[[keys]]
+key = "clear"
+label = "C"
+scancode = "EStdKeyBackspace"
+host = ["backspace"]
+set1 = 0x0e
+group = "front"
+row = 3
+col = 2
+
+[[keys]]
+key = "ok"
+label = "OK"
+scancode = "EStdKeyDevice3"
+host = ["f6", "ret"]
+set1 = 0x40
+group = "nav"
+row = 1
+col = 1
+[[keys]]
+key = "up"
+label = "^"
+scancode = "EStdKeyUpArrow"
+host = ["up"]
+set1 = 0xc8
+group = "nav"
+row = 0
+col = 1
+[[keys]]
+key = "down"
+label = "v"
+scancode = "EStdKeyDownArrow"
+host = ["down"]
+set1 = 0xd0
+group = "nav"
+row = 2
+col = 1
+[[keys]]
+key = "left"
+label = "<"
+scancode = "EStdKeyLeftArrow"
+host = ["left"]
+set1 = 0xcb
+group = "nav"
+row = 1
+col = 0
+[[keys]]
+key = "right"
+label = ">"
+scancode = "EStdKeyRightArrow"
+host = ["right"]
+set1 = 0xcd
+group = "nav"
+row = 1
+col = 2
+
+[[keys]]
+key = "1"
+label = "1"
+scancode = "'1'"
+host = ["1"]
+set1 = 0x02
+group = "keypad"
+row = 0
+col = 0
+[[keys]]
+key = "2"
+label = "2"
+scancode = "'2'"
+host = ["2"]
+set1 = 0x03
+group = "keypad"
+row = 0
+col = 1
+[[keys]]
+key = "3"
+label = "3"
+scancode = "'3'"
+host = ["3"]
+set1 = 0x04
+group = "keypad"
+row = 0
+col = 2
+[[keys]]
+key = "4"
+label = "4"
+scancode = "'4'"
+host = ["4"]
+set1 = 0x05
+group = "keypad"
+row = 1
+col = 0
+[[keys]]
+key = "5"
+label = "5"
+scancode = "'5'"
+host = ["5"]
+set1 = 0x06
+group = "keypad"
+row = 1
+col = 1
+[[keys]]
+key = "6"
+label = "6"
+scancode = "'6'"
+host = ["6"]
+set1 = 0x07
+group = "keypad"
+row = 1
+col = 2
+[[keys]]
+key = "7"
+label = "7"
+scancode = "'7'"
+host = ["7"]
+set1 = 0x08
+group = "keypad"
+row = 2
+col = 0
+[[keys]]
+key = "8"
+label = "8"
+scancode = "'8'"
+host = ["8"]
+set1 = 0x09
+group = "keypad"
+row = 2
+col = 1
+[[keys]]
+key = "9"
+label = "9"
+scancode = "'9'"
+host = ["9"]
+set1 = 0x0a
+group = "keypad"
+row = 2
+col = 2
+[[keys]]
+key = "star"
+label = "*"
+scancode = "'*'"
+host = ["f9"]
+set1 = 0x43
+group = "keypad"
+row = 3
+col = 0
+[[keys]]
+key = "star-kp"
+scancode = "'*'"
+host = ["kp_multiply"]
+set1 = 0x37
+group = "hidden"
+[[keys]]
+key = "0"
+label = "0"
+scancode = "'0'"
+host = ["0"]
+set1 = 0x0b
+group = "keypad"
+row = 3
+col = 1
+[[keys]]
+key = "hash"
+label = "#"
+scancode = "EStdKeyHash"
+host = ["f10", "backslash"]
+set1 = 0x44
+group = "keypad"
+row = 3
+col = 2
+
+[[keys]]
+key = "power"
+label = "Power"
+scancode = "EStdKeyDevice2"
+host = ["f4"]
+set1 = 0x3e
+group = "side"
+long_press = "switch off"
+evidence = "I"
+[[keys]]
+key = "volup"
+label = "Vol +"
+scancode = "EStdKeyIncVolume"
+host = ["f11"]
+set1 = 0x57
+group = "side"
+[[keys]]
+key = "voldown"
+label = "Vol -"
+scancode = "EStdKeyDecVolume"
+host = ["f12"]
+set1 = 0x58
+group = "side"
+[[keys]]
+key = "camera-half"
+label = "Camera focus"
+scancode = "EStdKeyApplication19"
+host = ["f15"]
+set1 = 0x5f
+group = "side"
+evidence = "I"
+[[keys]]
+key = "camera"
+label = "Camera"
+scancode = "EStdKeyApplication1A"
+host = ["f16"]
+set1 = 0x55
+group = "side"
+evidence = "I"
+
+[[keys]]
+key = "gallery"
+label = "Gallery"
+scancode = "EStdKeyApplication1D"
+host = ["f21"]
+set1 = 0x74
+group = "side"
+
+# The three SCREEN0 hardware states in the N93 language pack's Wsini.ini.
+[[keys]]
+key = "flip-open"
+label = "Open"
+scancode = "EStdKeyApplication9"
+host = ["f14"]
+set1 = 0x5e
+group = "hidden"
+
+[[keys]]
+key = "flip-landscape"
+label = "Landscape"
+scancode = "EStdKeyApplicationB"
+host = ["f13"]
+set1 = 0x5d
+group = "hidden"
+
+[[keys]]
+key = "flip-camera"
+label = "Camera 90"
+scancode = "EStdKeyApplicationA"
+host = ["f17"]
+set1 = 0x83
+group = "hidden"
+
+# Four dedicated camera controls in the keypad matrix. The two pairs of
+# scan codes are present in CamMojave. Their physical order is inferred.
+[[keys]]
+key = "zoom-in"
+label = "Zoom in"
+scancode = "EStdKeyApplication17"
+host = ["f19"]
+set1 = 0x84
+group = "side"
+evidence = "I"
+
+[[keys]]
+key = "zoom-out"
+label = "Zoom out"
+scancode = "EStdKeyApplication18"
+host = ["f22"]
+set1 = 0x75
+group = "side"
+evidence = "I"
+
+[[keys]]
+key = "camera-mode"
+label = "Photo / video"
+scancode = "EStdKeyApplication1B"
+host = ["f23"]
+set1 = 0x6d
+group = "side"
+evidence = "I"
+
+[[keys]]
+key = "flash"
+label = "Flash"
+scancode = "EStdKeyApplication1C"
+host = ["f24"]
+set1 = 0x6f
+group = "side"
+evidence = "I"

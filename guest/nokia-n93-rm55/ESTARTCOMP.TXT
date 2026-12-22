@@ -1,0 +1,5 @@
+# Nokia N93 RM-55 virtual drives
+D: 0  ELOCAL FAT  0       FS_FORMAT_COLD,FS_SYNC_DRIVE           # IRAM
+C: 1  ELOCAL FAT  0       FS_FORMAT_CORRUPT,FS_SCANDRIVE         # Syborg NVMemory (phone C: on NAND)
+Z: 8  0      0    0       FS_COMPOSITE                           # COMPOSITE (ROFS+ROMFS)
+E: 2  ELOCAL FAT  0       FS_FORMAT_CORRUPT,FS_SCANDRIVE         # MINISD CARD (Syborg NVMemory 2)

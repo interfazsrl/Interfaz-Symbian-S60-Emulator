@@ -1,0 +1,229 @@
+# Nokia N93, Symbian 9.1 on an OMAP2420-class Syborg board.
+schema = 2
+family = "bb5-s60"
+
+[device]
+id = "nokia-n93-rm55"
+vendor = "Nokia"
+model = "N93"
+type_code = "RM-55"
+aliases = ["n93"]
+market = "global"
+
+[platform]
+os_version = "9.1"
+ui = "s60-3.0"
+personality = "sym91"
+soc = "omap2420"
+
+[firmware]
+default = "11.0.034"
+container = "fiasco-bb5"
+
+[firmware.identity]
+drivers = ["wlanldd.ldd", "wlanpdd.pdd"]
+
+# RM55PE110034.C0 TRomHeader and first user-side DLL, IscApi.dll.
+[firmware.rom]
+base = 0x80000000
+kernel_data = 0xC8000000
+memory_model = "multiple"
+paged = false
+user_window_start = 0x800A21C0
+
+[board]
+cpu = "arm1136-r2"
+ram_mb = 128
+ram_mb_real = 64
+
+# RM55PE110034.V01 System/data/Wsini.ini SCREEN0, mode 1 is portrait.
+[board.display]
+width = 240
+height = 320
+screen1 = "128x36"
+native_orientation = "portrait"
+line_pitch = 960
+line_pitch_turned = 1280
+panel_rows = 320
+caps_words = 23  # r_display.dll copies 0x5C bytes from DisplayDriver control 11.
+touch = false
+
+[board.audio]
+dsp = "ehwa"
+
+[board.flash]
+size_mb = 128
+[[board.drives]]
+letter = "D"
+local_drive = 0
+kind = "iram"
+flags = "FS_FORMAT_COLD,FS_SYNC_DRIVE"
+
+[[board.drives]]
+letter = "C"
+local_drive = 1
+kind = "nvmem"
+image = "nvmemory.img"
+size = "64M"
+format = "fat"
+flags = "FS_FORMAT_CORRUPT,FS_SCANDRIVE"
+
+[[board.drives]]
+letter = "E"
+local_drive = 2
+kind = "nvmem2"
+image = "nvmemory2.img"
+size = "1G"
+format = "fat"
+removable = true
+flags = "FS_FORMAT_CORRUPT,FS_SCANDRIVE"
+
+[[board.drives]]
+letter = "Z"
+local_drive = 8
+kind = "composite"
+flags = "FS_COMPOSITE"
+
+[hardware]
+wlan = true
+bluetooth = true
+camera = { main_mp = 3.2, front = true, key = "two-stage" }
+fm_radio = true
+gps = false
+accelerometer = false
+slides = []
+leds = ["keypad-backlight", "display-backlight"]
+memory_card = true
+mass_memory_gb = 0
+tv_out = true
+dsp = "ti-dsp-bridge"
+gpu = "powervr-mbx"
+
+[kernel]
+baseport = "syborg"
+place = "after-firmware"
+patchsets = ["platform", "sym92", "sym91", "policy"]
+
+[kernel.lcd]
+target = "lcd_n93"
+
+[[standins]]
+name = "iscdriver"
+kind = "ldd"
+family = "nokia-bb5"
+role = "IscDriver channels 0..31"
+
+[[standins]]
+name = "iscdriverextension"
+kind = "ldd"
+family = "nokia-bb5"
+role = "IscDriverExtension channels 32..63"
+
+[[standins]]
+name = "xbus"
+kind = "ldd"
+family = "nokia-bb5"
+role = "load-only"
+
+[[standins]]
+name = "iscisimultiplexer"
+kind = "ldd"
+family = "nokia-bb5"
+role = "load-only"
+
+[[standins]]
+name = "custom"
+kind = "ldd"
+family = "nokia-bb5"
+role = "startup mode"
+config = { api = 1 }
+
+[[standins]]
+name = "sosadlserver"
+kind = "ldd"
+family = "nokia-bb5"
+role = "accepts everything"
+
+[[standins]]
+name = "d_display93"
+rom_name = "d_display"
+kind = "ldd"
+family = "nokia-omap2"
+role = "Primary portrait display"
+
+[[standins]]
+name = "secldd"
+kind = "ldd"
+family = "nokia-bb5"
+role = "SecEnv"
+
+[[standins]]
+name = "ehwa"
+kind = "ldd"
+family = "nokia-omap2"
+role = "TI DSP bridge LDD (H-dspbridge)"
+# Hwa 1.1.1063 passes the image buffer and its size to PROC_Load.
+# This selects that protocol, independent of the board's OMAP2420 CPU.
+config = { bridge = "omap1710" }
+
+[[standins]]
+name = "ehwaomap"
+kind = "pdd"
+family = "nokia-omap2"
+role = "TI DSP bridge PDD"
+
+[[standins]]
+name = "lightldd"
+kind = "ldd"
+family = "nokia-bb5"
+role = "backlight LDD (H-lightdrv)"
+
+[[standins]]
+name = "lightpdd"
+kind = "pdd"
+family = "nokia-bb5"
+role = "backlight PDD: load-only"
+
+[[standins]]
+name = "thermal93"
+kind = "kext"
+family = "nokia-omap2"
+role = "N93 system adaptation thermal sensor"
+
+[[standins]]
+name = "medrofs"
+kind = "extension"
+family = "common"
+role = "ROFS1 + ROFx from the flash window on local drive 8"
+
+[[standins]]
+name = "mednvmem2"
+kind = "extension"
+family = "common"
+role = "second NVMemory (E:) on local drive 2"
+
+[modem]
+
+[rom]
+code_patches = []
+files = [{ rom = "Sys/Data/ESTARTCOMP.TXT", local = "ESTARTCOMP.TXT" }]
+
+[gl]
+impl = "none"
+
+[milestones]
+idle = "SysAp::SysAp sets 101f8766/41 = 203"
+
+[props]
+startup = { category = 0x101F8766, state = 0x41, ui_phase = 0x4 }
+
+# The Syborg board has no WLAN radio. Disable that optional hardware
+# in Feature Manager on the emulated phone's writable volume.
+[[board.drive_files]]
+letter = "C"
+path = "Private/10205054/runtimefeatures.txt"
+file = "runtimefeatures.txt"
+
+[status]
+level = "L1"
+open = ["Closed flip UI", "WLAN", "GPU acceleration", "Camera sensor"]

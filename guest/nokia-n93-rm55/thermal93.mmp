@@ -1,0 +1,12 @@
+#include "../../variant.mmh"
+#include <kernel/kern_ext.mmh>
+TARGET          VariantTarget(thermal93,dll)
+TARGETTYPE      kext
+LINKAS          thermal93.dll
+OS_LAYER_SYSTEMINCLUDE_SYMBIAN
+SOURCEPATH      .
+SOURCE          thermal93.cpp
+NOEXPORTLIBRARY
+UID             0x1000008d 0x100039ea
+VENDORID        0x70000001
+CAPABILITY      all

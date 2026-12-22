@@ -1,0 +1,198 @@
+"""Filename and profile checks. No ROM data, toolchain or VM required."""
+import fnmatch
+from pathlib import Path
+from tempfile import TemporaryDirectory
+import tomllib
+from unittest import TestCase
+from unittest.mock import patch
+
+from studio.devices import PHONES, ROOT
+
+
+FILES = {
+    'NHL-8': ('NHL83041.7C1', 'NHL83041.726'),
+    'NHL-2NA': ('NHL23250.6C1', 'NHL23250.677'),
+    'RM-1': ('RM1_6.050340_B4.C0R', 'RM1_6.050340.v27'),
+    'RM-38': ('rm38_04.60_prod_core.fpsx', 'rm38_04.60_prod_variant_01_euro1.fpsx'),
+    'RM-55': ('RM55PE110034.C0', 'RM55PE110034.V01'),
+    'RM-530': ('rm530_091.003_prd.core.fpsx','rm530_091.003_07.01_German_QW3_prd.rofs2.fpsx',
+               'rm530_091.003_C00.01_DEFAULT_prd.rofs3.fpsx'),
+    'RM-320': ('RM-320_35.0.001_PR.C0R', 'RM-320_35.0.001_PR.v13'),
+    'RM-132': ('N73_3.0717.1.4.1_western_C00_PRD_cc.fpsx', 'N73_rofx_3.0717.1.4.1_PRD.V16'),
+    'RM-159': ('RM-159_35.0.002_PR.C0R', 'RM-159_35.0.002_PR.v17'),
+    'RM-346': ('rm346_300.21.012_prd.c00', 'rm346_300.21.012_prd.v14'),
+    'RM-356': ('RM-356_31.0.101_prd.core.C00', 'RM-356_31.0.101_prd.rofs2.V05',
+               'RM-356_31.0.101_C01_prd.rofs3.fpsx'),
+    'RM-807': ('RM-807_113.010.1508_79u_prd.core.fpsx',
+               'RM-807_113.010.1508_04.01_Russian_79u_prd.rofs2.fpsx',
+               'RM-807_113.010.1508_C00.01_79u_prd.rofs3.fpsx'),
+    'RM-84': ('RM84_51003301.C0', 'RM84_51003301.V05'),
+    'NHL-10': ('NHL105530.C1', 'NHL105530.26'),
+    'NEM-4': ('nem440.3c1', 'nem440.326'),
+    'RH-29': ('RH2941.0C1', 'RH2941.026'),
+}
+OPTIONAL = {
+    'RM-38': 'rm38_04.60_LFFS_Image_EMEA.fpsx',
+    'RM-55': 'rm55_8495417_V2.00.fpsx',
+    'RM-530': 'rm530_091.003_U008.000_prd.uda.fpsx',
+    'RM-320': 'RM320_31.0.002_025_xxx_U01_uda.fpsx',
+    'RM-346': 'rm346_300.21.012.01U',
+    'RM-356': 'RM356_31.0.101_U01.uda.fpsx',
+    'RM-807': 'RM-807_113.010.1508_U11.01_79u.uda.fpsx',
+}
+MODELS = {ph.code: ph for ph in PHONES if ph.engine}
+
+
+class FirmwareImport(TestCase):
+    def setUp(self):
+        tmp = TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.directory = Path(tmp.name) / 'Phoenix' / 'Products'
+        self.directory.mkdir(parents=True)
+
+    def inputs(self, names):
+        files = [self.directory / name for name in names]
+        for path in files:
+            path.write_bytes(b'fixture')
+        return files
+
+    def test_every_enabled_phone(self):
+        self.assertEqual(MODELS.keys(), FILES.keys())
+        for code, phone in MODELS.items():
+            with self.subTest(model=code):
+                paths = self.inputs(FILES[code])
+                self.assertEqual(phone.match(reversed(paths)), list(zip(paths, FILES[code])))
+
+    def test_uppercase_selection_works_with_case_sensitive_linux_globs(self):
+        for code, phone in MODELS.items():
+            with self.subTest(model=code):
+                names = FILES[code] + ((OPTIONAL[code],) if code in OPTIONAL else ())
+                paths = self.inputs([name.upper() for name in names])
+                result = phone.match(paths)
+                self.assertEqual([p for p,_ in result], paths)
+                if phone.legacy:
+                    patterns = phone.legacy
+                elif code in ('RM-38', 'RM-55'):
+                    # These boards generate manifests from the selected names.
+                    patterns = [path.name for path in paths]
+                else:
+                    profile = ROOT/'vendor'/'qembian'/'models'/phone.engine/'firmware'/phone.version
+                    with (profile/'firmware.toml').open('rb') as f:
+                        patterns = [field['glob'] for field in tomllib.load(f)['firmware']['files']]
+                self.assertEqual(len(result), len(patterns))
+                for (_, target), pattern in zip(result, patterns):
+                    self.assertTrue(fnmatch.fnmatchcase(target, pattern), (target, pattern))
+                    self.assertNotIn('/', target)
+                    self.assertNotIn('\\', target)
+
+    def test_stock_route_still_checks_exact_pack_but_import_accepts_another_language(self):
+        for code, wrong in [('RM-320','v15'), ('RM-132','V05'), ('RM-356','V18')]:
+            with self.subTest(model=code):
+                phone = MODELS[code]
+                core, language, *others = FILES[code]
+                self.assertIn((language, False), phone.files)
+                alternate = [core,language[:-3]+wrong,*others]
+                pairs = phone.match(self.inputs(alternate))
+                self.assertEqual([name for _, name in pairs], alternate)
+                with self.assertRaises(ValueError):
+                    phone.match(self.inputs([core,*others]))
+                for inputs in ([core,*others], alternate):
+                    with self.assertRaises(ValueError) as err:
+                        phone.stock_match(self.inputs(inputs))
+                    self.assertIn(language, str(err.exception))
+
+    def test_mixed_versions_and_regions(self):
+        for code, wrong in (
+            ('RM-807','RM-807_112.020.0311_C00.01_79u_prd.rofs3.fpsx'),
+
+            ('RM-356','RM-356_20.0.012_C01_prd.rofs3.fpsx'),
+            ('RM-132','N73_rofx_4.0839.42.2.1_PRD.V16'),
+        ):
+            with self.subTest(file=wrong):
+                phone = MODELS[code]
+                with self.assertRaises(ValueError) as err:
+                    phone.match(self.inputs((*FILES[code][:-1],wrong)))
+                self.assertIn(phone.version, str(err.exception))
+
+    def test_3250_example_set_always_uses_a_variant(self):
+        from studio.runner import Runner
+        phone = MODELS['RM-38']
+        worker = Runner(phone, 'build', phone.match(self.inputs(FILES[phone.code])))
+        worker.select_build()
+        self.assertRegex(worker.engine, r'^nokia-3250-rm38@04\.60-ifz-[a-f0-9]{12}$')
+        self.assertEqual(worker.instance, phone.id + 'v' + worker.variant)
+
+    def test_n93_preserves_system_and_optional_content_in_private_profiles(self):
+        from studio.runner import Runner
+        phone = MODELS['RM-55']
+        instances = set()
+        for optional in ((), (OPTIONAL[phone.code],)):
+            files = FILES[phone.code] + optional
+            worker = Runner(phone, 'build', phone.match(self.inputs(files)))
+            worker.select_build()
+            self.assertRegex(worker.engine, r'^nokia-n93-rm55@11\.0\.034-ifz-[a-f0-9]{12}$')
+            self.assertEqual(worker.instance, 'srm55v' + worker.variant)
+            self.assertEqual([name for _, name in worker.pairs], list(files))
+            instances.add(worker.instance)
+        self.assertEqual(len(instances), 2)
+
+    def test_808_stock_pack_also_builds_graphics_with_and_without_uda(self):
+        from studio.runner import Runner
+        phone = MODELS['RM-807']
+        instances = set()
+        for optional in ((), (OPTIONAL[phone.code],)):
+            paths = self.inputs(FILES[phone.code] + optional)
+            worker = Runner(phone, 'build', phone.match(reversed(paths)))
+            worker.select_build()
+            self.assertIn('@113.010.1508-ifz-', worker.engine)
+            self.assertNotEqual(worker.instance, phone.id)
+            instances.add(worker.instance)
+        self.assertEqual(len(instances), 2)
+
+    def test_other_customer_pack_is_a_separate_profile(self):
+        from studio.runner import Runner
+        phone = MODELS['RM-807']
+        names = (*FILES[phone.code][:-1], 'RM-807_113.010.1508_C01.01_79u_prd.rofs3.fpsx')
+        worker = Runner(phone, 'build', phone.match(self.inputs(names)))
+        worker.select_build()
+        self.assertIn('@113.010.1508-ifz-', worker.engine)
+        self.assertNotEqual(worker.instance, phone.id)
+
+    def test_optional_user_data_version(self):
+        phone = MODELS['RM-320']
+        for name in (OPTIONAL[phone.code], 'RM320_35.0.001_025_xxx_U01_uda.fpsx'):
+            self.assertEqual(phone.match(self.inputs((*FILES[phone.code], name)))[-1][1], name)
+        for version in ('31.0.002_999', '35.0.0010', '1.0.0_35.0.001'):
+            paths = self.inputs((*FILES[phone.code], f'RM320_{version}_U01_uda.fpsx'))
+            with self.assertRaises(ValueError):
+                phone.stock_match(paths)
+            self.assertEqual(phone.match(paths)[-1][0], paths[-1])
+
+    def test_windows_and_posix_mask_paths_are_not_upload_directories(self):
+        manifest = r"""
+[firmware]
+[[firmware.files]]
+role = 'core'
+glob = 'Products\RM-346\rm346_300.21.012_prd.c00'
+[[firmware.files]]
+role = 'rofs2'
+glob = './packs/rm346_300.21.012_prd.v14'
+"""
+        paths = self.inputs(FILES['RM-346'])
+        with patch.object(Path, 'read_text', return_value=manifest):
+            self.assertEqual(MODELS['RM-346'].match(paths), list(zip(paths, FILES['RM-346'])))
+
+    def test_extra_missing_or_empty_files(self):
+        phone = MODELS['RM-320']
+        paths = self.inputs(FILES[phone.code])
+        for extra in ('phone.pm', 'phone.rpl', 'extra.fpsx'):
+            with self.assertRaises(ValueError):
+                phone.match(paths + self.inputs([extra]))
+        with self.assertRaises(ValueError):
+            phone.match(paths + paths)
+        paths[0].write_bytes(b'')
+        with self.assertRaises(ValueError):
+            phone.match(paths)
+        paths[0].unlink()
+        with self.assertRaises(ValueError):
+            phone.match(paths)

@@ -1,0 +1,792 @@
+# Nokia 808 PureView (RM-807): Symbian Belle FP2, firmware 113.010.1508, BB5 modem, 4" 640x360 AMOLED
+# capacitive touch screen, 1.3 GHz ARM11, Broadcom BCM2763 (VideoCore IV), 512 MB RAM, 41 MP camera, NFC.
+# Seeded from the 701 (same Belle FP2 software line, itself seeded from the N8); [N8] = taken over and not
+# yet checked on this phone.
+schema = 2
+family = "bb5-s60"                         # platform/families/bb5-s60.toml, merged under this file
+
+[device]
+id = "nokia-808-rm807"
+vendor = "Nokia"
+model = "808 PureView"
+type_code = "RM-807"
+aliases = ["808"]
+market = "europe"
+
+[platform]
+os_version = "symbian3"
+ui = "symbian3"                            # Nokia Belle FP2
+personality = "sym102"                     # [V] Belle FP2 numbering (personalities/sym102)
+soc = "rapido"                             # [N8] ARM11 + Broadcom BCM2763 (VideoCore IV) [I spec]
+
+[firmware]
+default = "113.010.1508"                   # models/nokia-808-rm807/firmware/<name>/: the firmware a bare id loads
+sdk_lib = "~/work/Nokia_Symbian3_SDK_v1.0/epoc32/release/armv5/lib"   # import-library ordinals for syb_sym names
+container = "fiasco-bb5"
+
+[firmware.rom]
+base = 0x80000000                          # [V] multiple memory model
+kernel_data = 0xC8000000
+memory_model = "flexible"                  # baseport syborgfx (flexible + ARM1176) [V probe.py: DLL data at 0x7f000000]
+paged = true
+
+# ---------------------------------------------------------------------------------------------
+[board]
+cpu = "arm1176"                            # ARMv6K: EUSER reads TPIDRURW (mrc p15,0,r,c13,c0,2) [V]
+ram_mb = 548                               # 512 MB on the phone + the unpaged core image (as the 701, 5730)
+ram_mb_real = 512
+
+[board.display]
+width = 360                                # wsini.ini SCR_WIDTH1/HEIGHT1 = 360x640 at rotation 0 [V]
+height = 640
+native_orientation = "portrait"            # rotation 0 in wsini: a portrait panel [I]
+line_pitch = 1440                          # 360 x 4 bytes [I]
+panel_rows = 640
+caps_words = 27                            # [5800] not checked for the N8's client yet
+touch = true                               # capacitive multitouch (synaptics.dll + exyin.dll); 2 pointers (exyin.pointers)
+touch_rate_hz = 100                         # [I] capacitive panel report rate: moves between samples are merged (syborg-pointer sample-hz)
+
+[gl.host]                                  # syborg-gl settings for this phone (docs/devices.md "[gl.host]")
+msaa = 4                                   # OpenVG anti-aliasing samples: 0, 2, 4, 8, 16 (runtime: sydb gl set msaa=8); 4 = the most the real VideoCore IV offers its EGL clients (models/nokia-n8-rm596/egl-configs.txt)
+filter = "auto"                            # image sampling: auto (VG image quality), nearest, linear
+compose = "host"                           # host: composition/presentation on the GPU; guest: fallback copies
+
+[board.audio]
+dsp = "rapido"                             # RAPIDO DSP model: aamdaifdriver + the ISC peer's F3 replies
+ring_units = 16                            # DSP ring per stream (docs/devices/nokia-n8-rm596/rapido-audio.md)
+# stream type -> syborg-slot PCM format RATE/CHANNELS/BITS/PLANAR (24 = 24 bits in 32-bit words, PLANAR = chunks of N left
+# then N right samples): type 0 as the N8 (same AudioProcessingEngine; start-up tone plays as real audio) [I]; types 1, 2 [I]
+streams = "48000/2/24/240,48000/1/24,16000/1/24"
+
+
+[board.flash]
+size_mb = 256                              # board.flash: the flash window medrofs serves the ROFS images from   # ROFS1 99 MB + ROFS2 44 MB [V]
+[[board.drives]]
+letter = "D"
+local_drive = 0
+kind = "iram"
+flags = "FS_FORMAT_COLD,FS_SYNC_DRIVE"
+
+[[board.drives]]
+letter = "C"
+local_drive = 1
+kind = "nvmem"
+image = "nvmemory.img"
+size = "64M"
+flags = "FS_FORMAT_CORRUPT,FS_SCANDRIVE"
+
+[[board.drives]]
+letter = "E"
+local_drive = 2
+kind = "nvmem2"
+image = "nvmemory2.img"
+size = "8G"         # the memory card (sparse image; the phone formats a new one at first boot)
+removable = true
+flags = "FS_FORMAT_CORRUPT,FS_SCANDRIVE"
+
+# Seed resets (docs/devices.md "Seed resets"): removed from copies of the seed (the hosted bundle's seed;
+# `tools/device.py seed-reset --dir build/seeds/ID` for the seed itself). clockserver's persisted repository
+# 0x101f8876: our first boot of 2026-11-12 left key 1 (automatic time update) = 0, so clockserver never created
+# the time-source plug-ins and H-clock-hostbridge's clocknitzplugin never opened `clock` (the Pixel showed the seed's
+# clock, 2026-12-01). Without the file the ROM default applies: key 1 = 1, the other keys equal the ROM's
+# (z:\private\10202be9\101f8876.txt: 0 = 1, 2 = 540, 3 = the alarm tone) [V: seed vs ROFS file]
+[[board.seed_resets]]
+letter = "C"
+path = "private/10202be9/persists/101f8876.cre"
+
+[[board.drives]]
+letter = "Z"
+local_drive = 9                            # ROFS1 (ESTARTCOMP "Z: 9 EROFS ROFS 0 FS_COMPOSITE" x3) [V]
+kind = "composite"
+flags = "FS_COMPOSITE"
+
+[[board.drives]]
+letter = "Z"
+local_drive = 10                           # ROFS2
+kind = "composite"
+flags = "FS_COMPOSITE"
+
+[[board.drives]]
+letter = "Z"
+local_drive = 11                           # ROFS3
+kind = "composite"
+flags = "FS_COMPOSITE"
+
+# ---------------------------------------------------------------------------------------------
+[board.accelerometer]                      # QEMU syborg-sensor (src/qemu-syborg/hw/arm/syborg_sensor.c)
+info = "00=1d3b0203,08=020028006400,14=0200d0070800401f0800,2a=0d00,68=01000000,7e=05"  # driver information block (channel control 0) [V N8 accssy]:
+                                           # +0x00 chip id, one of the firmware's cenrep 20000585 keys 10/4010/8010
+                                           # (0x03023B1D "LIS302DL in address 1D"; no match: Leave -1 at 0x80b72d22);
+                                           # +0x2a channel bits: 0 XYZ, 2 the second channel, 3 a table (count at
+                                           # +0x68, 28-byte entries; entry 0 byte +0x7e bits 0/2 = the third/fourth
+                                           # channel). All four must register: the server rejects a list missing any
+                                           # static channel of accssy's ECom resource (sizes stay 0, open -> -1).
+                                           # +0x14 range table: u16 count, then u16 (range mg, scale bits) pairs; each
+                                           # pair of cenrep 20000585 keys 1001/1002, 1013/1014 (2000/8, 8000/8: the
+                                           # LIS302DL's 2 g / 8 g) must be in it, else Leave -20 at 0x80b743cc.
+                                           # +0x08 data-rate table: u16 count, u16 rates from +0x0a; each rate of keys
+                                           # 1401/1412 (40, 100 Hz) must be in it, else Leave -20 at 0x80b7447c.
+                                           # Other fields not decoded (zeros) [I]
+
+[hardware]
+wlan = true                                # wlanldd/wlanpdd in the core [V]
+bluetooth = true
+camera = { main_mp = 41, front = true, key = "two-stage" }   # 41 MP [I spec]; key [N8]
+fm_radio = true
+gps = true                                 # [I spec]
+accelerometer = true                       # accelerometerldd/pdd [V]
+slides = []                                # touch-screen candybar
+leds = ["keypad-backlight", "display-backlight"]
+memory_card = true
+mass_memory_gb = 16                        # [I spec]
+nfc = true                                 # [I spec]
+tv_out = true                              # [I]
+dsp = "rapido"                             # audio DSP in the RAPIDO baseband [V: aamdaif.dll, F3 ISI]
+gpu = "videocore"                          # BCM2763 VideoCore IV [I spec] (the N8: VideoCore III)
+
+# ---------------------------------------------------------------------------------------------
+[kernel]
+baseport = "syborgfx"                      # flexible memory model + ARM1176 kernel build (tools/baseport_variant.py)
+place = "after-firmware"                   # our kernel side (to 0x8031xxxx) does not fit below the user side (0x80274B50)
+patchsets = ["platform", "sym92", "policy"]
+omit_baseport = ["epointer.dll"]            # Syborg mouse driver: the exyin stand-in owns the pointer device
+# every firmware .ldd/.pdd without a stand-in (docs/research/808-driver-seams.md; the whole firmware kernel side
+# is replaced, this list is the documented gap). 2026-11-19: tracecoreostldd, d_ftrace, proximityldd/pdd were
+# not in this firmware (its proximity driver is diproldd/dipropdd); ecomm, elocd, pipelib are our EPL builds
+# of the same modules, not gaps (medint.pdd, rm_debug.ldd too); 9 omissions were undeclared.
+missing_drivers = ["bc02.ldd", "bc02_uart1.pdd", "medsd.pdd", "mednand.pdd", "nfe_med_ext.pdd",
+                   "audiopipeldd.ldd", "camldd.ldd", "cec_access.ldd", "ddc_accessldd.ldd",
+                   "dvfs_interface.ldd", "eusbcsc.ldd", "usbdi.ldd",
+                   "khbridge.ldd", "khegl_ldd.ldd", "khmonitor.ldd", "vcdispmanldd.ldd",
+                   "vcfilesys.ldd", "magnetometerldd.ldd", "magnetometerpdd.pdd", "diproldd.ldd",
+                   "dipropdd.pdd", "me_drv.ldd", "me_drv.pdd",
+                   "ostbufferwriter.ldd", "rebootdriver.ldd", "sgdevice.ldd", "tcldd.ldd"]
+                   # wlanldd.ldd / wlanpdd.pdd: stand-ins since 2026-12-01 (H-wlan-hostbridge)
+                   # eusbc.ldd (+ usbcc.dll), otgdi.ldd, usbhubdriver.ldd, mobilecrashdriver.ldd: stand-ins since 2026-12-02
+
+[kernel.lcd]                               # natively portrait panel: the 5730's LCD HAL build
+target = "lcd_portrait"
+
+[[standins]]
+name = "isaaccessldd"
+kind = "ldd"
+family = "nokia-bb5"
+role = "ISA Access (IADDriver): the fake modem on IscApi channels 0..63 (iscpeer.inl, ISC_ISA_ACCESS)"
+
+[[standins]]
+name = "custom"
+kind = "ldd"
+family = "nokia-bb5"
+role = "startup mode"
+
+[[standins]]
+name = "d_display"
+kind = "ldd"
+family = "nokia-omap2"
+role = "DisplayDriver (board config: 27 caps words, portrait panel, 960-byte stride)"
+# partial (power save) display mode: not the N95's controls 3..5 (Belle's TV-out plugin sends control 3 with 1,0,1,1
+# and panics the window server on an error) [V: 011.012..111.040 logs], but Belle's 7 (set/move the band), 8 (leave),
+# 9 (query): the big-clock screensaver through power_save_display_mode.dll -> r_display.dll [V: 113.010.1508, Ghidra +
+# QEMU log; docs/research/808-idle-screen.md]
+config = { partial = 0, partial_belle = 1 }
+
+[[standins]]
+name = "secldd"
+kind = "ldd"
+family = "nokia-bb5"
+role = "SecEnv"
+
+[[standins]]
+name = "lightldd"
+kind = "ldd"
+family = "nokia-bb5"
+role = "backlight LDD: SALightsService's LightDrv requests drive the syborg light device (docs/research/808-salights-lightdrv.md)"
+# Belle SALightsService protocol (requests 1/3/8/9/10, one target id per request) [V: 113.010.1508]; the display is
+# target 13 [V: boot + Settings log]; Settings > Display > Brightness sends 6..20, so 20 = full level [I: luminance]
+config = { api = "sa", display = 13, full = 20 }
+
+[[standins]]
+name = "lightpdd"
+kind = "pdd"
+family = "nokia-bb5"
+role = "backlight PDD: load-only"
+
+[[standins]]
+name = "aamdaifdriver"
+kind = "ldd"
+family = "nokia-rapido"
+role = "MdaifDriver (RAPIDO audio): start-up controls 5/2/10/7/6 and the DSP ring of ctl 8, silent (docs/devices/nokia-n8-rm596/rapido-audio.md)"
+# DSP ring per stream = 16 x 10 ms (31 KB at 48 kHz stereo); 0 = no ring (5730/5800 as tested)
+# Belle control numbering [N8 Belle Refresh]: to verify in this phone's boot log
+config = { ctl_map = "0:2,1:5,2:6,3:7,4:8,5:15,6:10,7:11" }
+
+[[standins]]
+name = "nfcdrv"
+kind = "ldd"
+family = "common"
+role = "NFC chip driver (NfcDrv.LDD, channel NfcDriver) with a PN544 that is on and never sees a tag: nfcserver starts (2026-11-28: without it CNfcAi::NewL -1, Bounce Boing Battle stuck on its nfc splash)"
+
+[[standins]]
+name = "hostbridge"
+kind = "ldd"
+family = "common"
+role = "host bridge (ours, not a phone driver): channels from our adaptation plug-ins to hostbridged on Linux over the syborg-hostbridge device (docs/hosted-eka2/host-bridge.md)"
+
+# H-wlan-hostbridge (2026-12-01, task pixel-wlan-driver, docs/hostbridge/wlan.md): the WLAN driver pair replaced by our
+# LDD "wlan" (units 0/1 as the 808's: src/recovered/wlanldd/README.md) over the host bridge's `wlan` service (fake APs
+# + a WPA2 authenticator + slirp in QEMU sessions, NetworkManager + a TUN on the phone) and an empty "wlan.phys" PDD;
+# the engine, WLAN UI, eapol and wlannif are the 808's own. In the default ROM (QEMU-verified 2026-12-01: scan list,
+# WPA2 join, browser); ROM variant `no-wlan` leaves them out (the stand-ins carry the hack tag)
+[[standins]]
+name = "wlanldd"
+kind = "ldd"
+family = "common"
+hack = "H-wlan-hostbridge"
+role = "WLAN logical device \"wlan\" (wlanldd.ldd): the engine's UMAC commands and the NIF's frames over the host bridge's `wlan` service"
+
+[[standins]]
+name = "wlanpdd"
+kind = "pdd"
+family = "common"
+hack = "H-wlan-hostbridge"
+role = "wlanpdd.pdd: empty physical device \"wlan.phys\" the engine loads before the LDD"
+
+[[standins]]
+name = "usbaudiodriver"
+kind = "ldd"
+family = "common"
+role = "USB audio driver (Lac's USB audio route): channel opens, requests stay pending (no USB audio device)"
+
+[[standins]]
+name = "surfacemanagerdriver"
+kind = "kext-ldd"
+family = "symbian3"
+role = "surface manager (SF graphicshwdrivers/surfacemgr, EPL): GCE surfaces for the window server, EGL and alf"
+
+[[standins]]
+name = "bootprops"
+kind = "kext"
+family = "common"
+role = "P&S values the phone's own hardware components publish at boot"
+# 0x2726BEEF/0 = VideoCore chip type, 0 = VideoCore III (BCM2727): the GLES forwarders (Belle) panic
+# "LibraryLoader::L -1" without it and load khclient_vc3.dll with it [V: libGLESv1_CM.dll 111.040.1511]
+config = { props = "2726beef/0=67109120" }   # 0x04000100: VideoCore IV; sgresource.dll: 0 -> khclient_vc3, >= 0x04000100 (or unset: 0x7fffffff) -> khclient_vc4, in between -> XSgDriver panic -39 [V: sgresource 0x80648a00]
+
+[[standins]]
+name = "exyin"
+kind = "kext"
+family = "common"
+role = "touch-screen digitiser (Nokia exyin.dll) on the Syborg pointer device"
+config = { rotate = 0, pointers = 2 }              # 2026-11-28: two-finger multitouch (pointer number = the host's finger slot)
+
+[[standins]]
+name = "medrofs"
+kind = "extension"
+family = "common"
+role = "ROFS1/2/3 from the flash window on local drives 9/10/11 (header version 2)"
+
+[[standins]]
+name = "mednvmem2"
+kind = "extension"
+family = "common"
+role = "second NVMemory (E:) on local drive 2"
+
+# ---------------------------------------------------------------------------------------------
+[[standins]]
+name = "accelerometer"
+kind = "ldd"
+family = "common"
+role = "accelerometer channel for accssy.dll: the host's syborg-sensor vector (Turn view), docs/devices/nokia-n8-rm596/accelerometer.md"
+
+[[standins]]
+name = "accelerometerpdd"
+file = "accelerometer"
+kind = "pdd"
+family = "common"
+role = "accelerometer.pdd: empty physical device the channel names"
+
+# 2026-12-02: usbsvr's !usbman died -1 about once a minute on the Pixel (restarted each time) and UsbWatcher -1 without
+# a USB client driver; the SE P1i's fix (H-usbc-null) is a generic one
+[[standins]]
+name = "usbcc"
+kind = "kext"
+family = "common"
+role = "usbcc.dll: EPL's USB client layer on a no-hardware controller, no cable ever (H-usbc-null)"
+
+[[standins]]
+name = "eusbc"
+kind = "ldd"
+family = "common"
+role = "eusbc.ldd: EPL's USB client LDD on usbcc's null controller: usbsvr (usbman) and UsbWatcher need a working one"
+
+[[standins]]
+name = "otgdi"
+kind = "ldd"
+family = "common"
+role = "otgdi.ldd (USBOTGDRIVER): USB OTG with nothing on the connector; usbsvr loads it first and left -1 without it"
+
+[[standins]]
+name = "usbhubdriver"
+kind = "ldd"
+family = "common"
+role = "usbhubdriver.ldd (USBHUBDRIVER): USB host hub driver, no device on the bus; fdf.exe (started by usbsvr) died -1 without it"
+
+[[standins]]
+name = "mobilecrashdriver"
+kind = "ldd"
+family = "common"
+role = "MobileCrash driver: no crash data; controls KErrNone, requests stay pending (mc_useragent died KERN-EXEC 0 without it, the N95 and the 808)"
+
+[modem]
+# SIM_IND 09 EF {05 06} for SAStartupService: SAServer asks SIM_STATUS (C0, gets 06 = no SIM) at system
+# state 103 and then waits: send it after that reply, on channel 35 only; the TSY (channel 7) panics on this short layout
+# (docs/devices/nokia-5730-rm465/sim-state.md)
+indications = [{ res = 0x09, msg = 0xEF, data = "05 06", channel = 35, after = "09 C0" }]
+# SIM_STATUS service 01 = SIM lock / autolock: SAStartupService 0x80955ea6 maps 8/9/10/1 to its results
+# 108..111 and leaves anything else (06) unanswered; 01 = OK (no lock) [V branch table, I meaning]
+sim_service_status = { "0x01" = 0x01 }
+# PN_INFO product profile (1B 29 -> 2A): the 808 has WLAN, PP 0x108 -> feature 0x6d KFeatureIdProtocolWlan
+# (safeatureinfoservice 0x80f2f0ec [V]); with 0 (the old echo) WlanServer left -5 at start (wlmserversrv 0x81e6a63a [V])
+product_profile = { "0x108" = 1 }
+
+[rom]
+code_patches = ["code-patches.txt"]        # H-fmradio-none
+# H-fmradio-none, part 2 (2026-12-01): the FM radio server left out of the core ROM directory (no radio on our boards
+# or the Pixel). !AudioServer's fmradioaudiocontrol.dll started it at ~8.5 s of every boot [V: catch on RProcess::Create,
+# caller fmradioaudiocontrol.dll+0x348] and it died KERN-EXEC 3 in its radio HAL; now RProcess::Create fails KErrNotFound
+# and the patched fmradioaudiocontrol keeps its unconnected session (code-patches.txt). Test: tests/fmradio_server_death_test.py
+omit_files = [{ path = "Sys/Bin/radioadaptationserver.exe", hack = "H-fmradio-none" }]
+files = [{ rom = "Sys/Data/ESTARTCOMP.TXT", local = "ESTARTCOMP.TXT" }]
+omit_patches = ["H-audio-hostbridge", "H-audio-rawhwdevice", "H-net-hostbridge", "H-sensors-hostbridge", "H-bt-hostbridge", "H-camera-hostbridge", "H-n9-identity"]   # camera: --variant camera-hostbridge; audio: opt in with --variant audio-hostbridge (audio-rawhwdevice: an experiment, never in a ROM); net: --variant net-hostbridge; sensors: --variant sensors-hostbridge (and pixel)
+
+[gl]
+gpu_memory_mb = 128                         # EGL_NOK_resource_profiling total [I: the phone's figure not probed; 32 made alf fall back to software rendering with our surfaces]
+impl = "none"
+egl_configs = "../nokia-n8-rm596/egl-configs.txt"   # [I] the N8's (no 701/808 to probe)
+[gl.identity]                              # H-gles-identity (not probed on this phone: no device)
+vendor = "Broadcom"                        # [V] Khronos OpenGL ES conformant products (Nokia 701 / 808 PureView)
+renderer = "VideoCore IV HW"               # [V] the same (the N8 is listed as "VideoCore III HW", as its probe says)
+version = "OpenGL ES-CM 1.1"
+extensions = "GL_OES_compressed_ETC1_RGB8_texture GL_OES_compressed_paletted_texture GL_OES_EGL_image"   # [I] the N8's: not in any Symbian partition (it comes from the GPU's own firmware) nor published
+egl_vendor = "Broadcom"
+egl_version = "1.4"
+egl_client_apis = "OpenGL_ES OpenVG"      # [V] eglprobe on the owner's N8
+egl_extensions = "EGL_NOK_resource_profiling EGL_NOK_resource_profiling2 EGL_NOK_image_endpoint EGL_NOK_image_endpoint2 EGL_NOK_window_type_eglwindowbase"   # of the phone's 14 (eglprobe), the ones we implement (H-egl-extensions); GOOM needs the first four; eglwindowbase (REglWindowBase windows, src/khr/eglos.cpp) makes ALF present its UI through eglwindow.dll instead of its window's background surface, as on the real phone (docs/research/ngage-701-black-ui.md)
+gles2_version = "OpenGL ES 2.0"            # [V] Khronos OpenGL ES conformant products (701 / 808 PureView)
+glsl_version = "OpenGL ES GLSL ES 1.00"    # [V] the same
+gles2_extensions = "GL_OES_rgb8_rgba8 GL_OES_depth24 GL_OES_packed_depth_stencil GL_OES_element_index_uint GL_OES_texture_npot GL_OES_standard_derivatives"   # [I] not published
+
+[milestones]
+idle = "sets 101f8766/46 = 104"    # [V] UI phase all done: home screen; Startup sets it, or CherryWatchdog after the first-boot wizard (011.012, 025.007)
+
+[props]
+startup = { category = 0x101F8766, state = 0x41, ui_phase = 0x46 }
+
+[status]
+# Power (EStdKeyDevice2) works [V 2026-11-30]: a press opens the power menu (akncapserver: offline, power save, lock,
+# Switch off; no OK key, Switch off is not first), held ~1.5 s switches off (SysAp's long press): the smoke test holds it.
+switch_off = "hold"
+level = "L1"                               # wizard (Russian default kept), home screen (2026-11-10)
+updated = "2026-11-10"
+open = ["no FM radio (H-fmradio-none: no Bluetooth HCI)", "off-screen composition (transition effects) not done by gcebe", "PN_UICC 8C 06 unanswered", "choosing another language in the first-boot wizard asks for a restart (not tried)"]
+
+
+
+# H-bt-ondemand: C32 starts the ESock Bluetooth worker only when a client asks for it; at boot it
+# panicked KERN-EXEC 0 on a Bluetooth transport channel it never opened and took C32Start down
+[[rom.file_edits]]
+path = "private/101F7988/esock_bt.cmi"
+after = "IsSticky=0"
+insert = "OnDemand=1"
+hack = "H-bt-ondemand"
+
+# H-808-allow-unsigned: the emulated 808 has no "Install Server enabled" hack, so its install server
+# rejects unsigned packages (-10254). The SWI security policy reads AllowUnsigned from swipolicy.ini;
+# flip it so sydb sis install (and the owner) can install self-signed / unsigned .sis. Same-length edit.
+# LIMIT: this only admits unsigned packages whose executables ask for user-grantable capabilities. It does
+# NOT disable capability/signature checking: the N-Gage app (All-TCB) and other privileged packages are
+# still refused. Don't extend this route for privileged apps (docs/hacks.md "Device hacks").
+[[rom.rofs_patches]]
+image = 1
+path = "system/data/swipolicy.ini"
+old = "AllowUnsigned = false"
+new = "AllowUnsigned = true "
+encoding = "latin-1"
+hack = "H-808-allow-unsigned"
+
+
+# H-khr: our EGL + OpenVG (src/khr/build.sh) in place of Broadcom's forwarders to the VideoCore client
+# H-808-pixel-id (owner, 2026-11-28): the phone calls itself a Google Pixel 3a, type "sargo" (*#0000#, About, user
+# agent, USB, Bluetooth name): the version/product text files read by SysUtil, sysversioninfo and the BT defaults
+# (docs/research/808-pixel-identity.md). Our files in models/nokia-808-rm807/pixel/.
+[[rom.rofs_replace]]
+image = 1
+path = "resource/versions/sw.txt"
+local = "pixel/sw.txt"
+hack = "H-808-pixel-id"
+
+[[rom.rofs_replace]]
+image = 2
+path = "resource/versions/langsw.txt"
+local = "pixel/langsw.txt"
+hack = "H-808-pixel-id"
+
+[[rom.rofs_replace]]
+image = 1
+path = "resource/versions/product.txt"
+local = "pixel/product.txt"
+hack = "H-808-pixel-id"
+
+[[rom.rofs_replace]]
+image = 1
+path = "resource/versions/deviceattributes.ini"
+local = "pixel/deviceattributes.ini"
+hack = "H-808-pixel-id"
+
+[[rom.rofs_replace]]
+image = 1
+path = "Private/100069cc/DefaultBTReg.ini"
+local = "pixel/DefaultBTReg.ini"
+hack = "H-808-pixel-id"
+
+[[rom.rofs_replace]]
+image = 1
+path = "sys/bin/libEGL.dll"
+built = "khr/libEGL.dll"
+hack = "H-khr"
+
+[[rom.rofs_replace]]
+image = 1
+path = "sys/bin/libOpenVG.dll"
+built = "khr/libOpenVG.dll"
+hack = "H-khr"
+
+[[rom.rofs_replace]]
+image = 1
+path = "sys/bin/libOpenVGU.dll"
+built = "khr/libOpenVGU.dll"
+hack = "H-khr"
+
+[[rom.rofs_replace]]
+image = 1
+path = "sys/bin/libGLES_CM.dll"
+built = "khr/libGLES_CM.dll"
+hack = "H-khr"
+
+[[rom.rofs_replace]]
+image = 1
+path = "sys/bin/libGLESv1_CM.dll"
+built = "khr/libGLESv1_CM.dll"
+hack = "H-khr"
+
+[[rom.rofs_replace]]
+image = 1
+path = "sys/bin/libGLESv2.dll"
+built = "khr/libGLESv2.dll"
+hack = "H-khr"
+
+# H-power-hostbridge (2026-11-29, phone-services.md "Direction"): our HWRM power state plug-in
+# (src/adaptation/hbpowerstate) in place of emadaptation.dll: battery level / status / charging status from the host
+# bridge's `power` service (tools/hostbridge/services/power.py: Linux power_supply on the phone, a fake power_supply
+# tree in QEMU sessions, `sydb battery`) instead of the SA server's EM service and the fake modem (H-em-host).
+# Same ECom implementation 0x102069AD; the blob sits in the ROM's free gap and emadaptation's export 1 points at it.
+# Switch: the ROM variant `em-battery` (below) is the old path (saemservice + the fake modem's EM replies).
+[[rom.recovered]]
+module = "emadaptation.dll"
+at = "0x80360000"
+src = "src/adaptation/hbpowerstate"
+hack = "H-power-hostbridge"
+autobuild = true                           # tools/device.py build builds the blob when missing or stale
+
+# ROM variant em-battery: the 808's battery through emadaptation -> SA server saemservice -> the fake modem's EM
+# server (H-em-host), as before H-power-hostbridge: tools/device.py build nokia-808-rm807 --variant em-battery
+# -> hybrid-em-battery.img (an instance: rom_variant = "em-battery"). Kept until the owner confirms the bridge path.
+[rom.variants.em-battery]
+image = "hybrid-em-battery.img"
+omit_patches = ["H-power-hostbridge"]
+
+[composition]                              # GCE backend: VideoCore's compositionbackend.dll replaced (src/gcebe)
+impl = "gcebe"
+blob_addr = 0x80300000                     # in the freed kernel-side area below the user window (0x804B2B80)
+imports = "composition/imports.txt"        # ROM exports the blob calls
+patches = "composition/gcebe-patches.txt"  # generated by src/gcebe/build.sh (tools/blob_glue.py rebind)
+rebind = ["compositionbackend.dll:1=gcebe_create@gce.dll"]   # vcendpointgceserver keeps the original for now
+
+# ---------------------------------------------------------------------------------------------
+# --modem real (sydb): the phone's own modem software ISASW on the n95-cmt probe (on the phone it shares the ARM1176
+# with Symbian), the N8's partner-OS host with the Belle layout (tools/cmt/belle-isasw.map via its own map): docs/research/n8-cmt-emulation.md
+# 5f. Needs build/cmt-nokia-808-rm807/ (tools/cmt/n8img.py --device nokia-808-rm807 --out build/cmt-nokia-808-rm807, then
+# tools/cmt/n8snap.sh build/cmt-nokia-808-rm807 belle-cmt.map) and build/n8-cmt/n8host.bin (tools/cmt/build-n8host.sh).
+[modem_cpu]
+machine = "n95-cmt"
+map = "tools/cmt/808-isasw.map"
+args = ["--cpu", "arm1176", "--boot", "map", "--icount", "shift=2,sleep=on", "--map-dir", "build/n8-cmt=build/cmt-nokia-808-rm807"]
+
+# H-hwrm-hostbridge (2026-11-29, phone-services.md "Direction"): our HWRM light, vibra and haptics plug-ins
+# (src/adaptation/hwrmbridge) over the host bridge's `light` and `haptics` services (tools/hostbridge/services/light.py,
+# haptics.py) instead of lightsadaptation -> LightSA server -> salightsservice -> lightldd (H-light-sa) and of the fake
+# modem's 1C 67 / 1C 9E hooks (H-vibra-hook). The originals are XIP in the core image; ours are ordinary DLLs (full
+# exception support: TRAP, leaves) added to ROFS3 under the same names and dll uids, where the composite Z: finds them
+# before the core's (f32 sc_comp.cpp looks from the last mount down to the ROM). The firmware's ECom registration
+# (SPI) stays. Switch: the ROM variant `hwrm-isi` (below) is the old path.
+[[rom.rofs_add]]
+image = 3
+path = "sys/bin/hostbridge.dll"
+repo = "build/adaptation/hwrmbridge/hostbridge.dll"
+make = "src/adaptation/hwrmbridge/build.sh"
+hack = "H-hwrm-hostbridge"
+
+[[rom.rofs_add]]
+image = 3
+path = "sys/bin/lightsadaptation.dll"
+repo = "build/adaptation/hwrmbridge/lightsadaptation.dll"
+make = "src/adaptation/hwrmbridge/build.sh"
+hack = "H-hwrm-hostbridge"
+
+[[rom.rofs_add]]
+image = 3
+path = "sys/bin/vibraadaptation.dll"
+repo = "build/adaptation/hwrmbridge/vibraadaptation.dll"
+make = "src/adaptation/hwrmbridge/build.sh"
+hack = "H-hwrm-hostbridge"
+
+[[rom.rofs_add]]
+image = 3
+path = "sys/bin/hapticsadaptation.dll"
+repo = "build/adaptation/hwrmbridge/hapticsadaptation.dll"
+make = "src/adaptation/hwrmbridge/build.sh"
+hack = "H-hwrm-hostbridge"
+
+# ROM variant hwrm-isi: the firmware's own HWRM light/vibra/haptics plug-ins on the stopgaps (H-light-sa, H-vibra-hook),
+# as before H-hwrm-hostbridge: tools/device.py build nokia-808-rm807 --variant hwrm-isi -> hybrid-hwrm-isi.img.
+# Kept until the owner confirms the bridge path on the phone.
+[rom.variants.hwrm-isi]
+image = "hybrid-hwrm-isi.img"
+omit_patches = ["H-hwrm-hostbridge"]
+
+# H-clock-hostbridge (2026-11-30, phone-services.md "Direction"): our clocknitzplugin.dll (src/adaptation/hbclock),
+# clockserver's time-source plug-in (ECom 0x200159a5), over the host bridge's `clock` service
+# (tools/hostbridge/services/clock.py: Linux's UTC time and zone on the phone, a steppable fake clock in QEMU sessions,
+# `sydb clock`) instead of ETel NITZ from the modem. It sets the zone itself by the host's Olson name (RTz), then
+# clockserver sets the UTC time. Added to ROFS3 under the original's name and dll uid (shadows the XIP original; the
+# firmware's ECom registration stays). Switch: the ROM variant `clock-nitz` (below) is the old path.
+[[rom.rofs_add]]
+image = 3
+path = "sys/bin/clocknitzplugin.dll"
+repo = "build/adaptation/hbclock/clocknitzplugin.dll"
+make = "src/adaptation/hbclock/build.sh"
+hack = "H-clock-hostbridge"
+
+# ROM variant clock-nitz: the firmware's own NITZ plug-in (time from the modem's NITZ through ETel), as before
+# H-clock-hostbridge: tools/device.py build nokia-808-rm807 --variant clock-nitz -> hybrid-clock-nitz.img.
+[rom.variants.clock-nitz]
+image = "hybrid-clock-nitz.img"
+omit_patches = ["H-clock-hostbridge"]
+
+# H-location-hostbridge (2026-12-01, phone-services.md "Direction", task pixel-location-build): our agpsnpeintegmodule.dll
+# (src/adaptation/hblocation), lbsgpslocmanager's A-GPS integration module (ECom 0x10281d73 / 0x102871e3), over the host
+# bridge's `location` service (tools/hostbridge/services/location.py, docs/hostbridge/location.md: ModemManager GNSS on
+# the phone, a fixed point / NMEA replay in QEMU sessions, `sydb location`) instead of the Nokia Positioning Engine
+# (locationengineserver dies "ME_DRV failed" on our boards). Both GPS PSYs, Maps' module ids and the LBS stack stay.
+# Added to ROFS3 under the original's name and dll uid (shadows the ROFS1 original; registration and
+# locmods/agpsintegmodule.ini stay). In the default ROM because the Pixel bundle (tools/hosted/device-bundle.py) takes
+# the default hybrid.img (no variant choice there). Switch: the ROM variant `location-npe` (below) is the old path.
+[[rom.rofs_add]]
+image = 3
+path = "sys/bin/agpsnpeintegmodule.dll"
+repo = "build/adaptation/hblocation/agpsnpeintegmodule.dll"
+make = "src/adaptation/hblocation/build.sh"
+hack = "H-location-hostbridge"
+
+# ROM variant location-npe: the firmware's own NPE integration module, as before H-location-hostbridge:
+# tools/device.py build nokia-808-rm807 --variant location-npe -> hybrid-location-npe.img.
+[rom.variants.location-npe]
+image = "hybrid-location-npe.img"
+omit_patches = ["H-location-hostbridge"]
+
+# H-audio-hostbridge (2026-12-01, phone-services.md "Direction"): our aamdaif.dll (src/adaptation/audiobridge), the audio
+# link factory: the audio processing engine's device links (types 7..0x14: its mixed output, every stream and format,
+# volume applied, and its capture input) go to the host bridge's `audio` service (tools/hostbridge/services/audio.py,
+# docs/hostbridge/audio.md: ALSA on the phone, a WAV per stream in QEMU sessions) instead of the DSP ring stand-in;
+# codec devices' mixer links (types 1..6) stay the stock CMixerAudioLink, which the audio server needs.
+# aamdaif's importers (AudioServerProxy, audioprocessingengine) are XIP, bound at ROM build time: ours is a ROM blob in the
+# freed area (tools/recovered/build.py, as H-power-hostbridge) and both importers' thunks point at it; the original's code
+# stays in the ROM and still makes the mixer links. Opt-in: the ROM variant `audio-hostbridge` (below); the default ROM keeps the original.
+[[rom.recovered]]
+module = "aamdaif.dll"
+at = "0x80380000"
+src = "src/adaptation/audiobridge/aamdaif"
+hack = "H-audio-hostbridge"
+autobuild = true
+
+# H-audio-rawhwdevice (2026-11-30, experiment, never in a ROM by default): our PCM16 CMMFHwDevice in rawhwdevice.dll's
+# place. Alone it makes the audio server panic "AudioServer -2" at stream Activate (no mixer link attached; audio.md
+# "Blocker"), so it is omitted everywhere ([rom] omit_patches) and kept only as code.
+[[rom.rofs_add]]
+image = 3
+path = "sys/bin/rawhwdevice.dll"
+repo = "build/adaptation/audiobridge/rawhwdevice.dll"
+make = "src/adaptation/audiobridge/build.sh"
+hack = "H-audio-rawhwdevice"
+
+# ROM variant audio-dsp: the firmware's own aamdaif.dll on the DSP stand-ins, as before H-audio-hostbridge:
+# tools/device.py build nokia-808-rm807 --variant audio-dsp -> hybrid-audio-dsp.img. Kept until the owner confirms the
+# bridge path on the phone.
+[rom.variants.audio-dsp]
+image = "hybrid-audio-dsp.img"
+omit_patches = ["H-audio-hostbridge"]
+
+# ROM variant audio-hostbridge: H-audio-hostbridge brought in (the default ROM omits it: [rom] omit_patches; owner
+# 2026-12-01: QEMU is the target, replacement modules are opt-in): tools/device.py build nokia-808-rm807 --variant
+# audio-hostbridge -> hybrid-audio-hostbridge.img
+[rom.variants.audio-hostbridge]
+image = "hybrid-audio-hostbridge.img"
+restore_patches = ["H-audio-hostbridge"]
+
+# ROM variant pixel: what the Pixel 3a bundle runs (platform/hosts/google-sargo.toml [bundle] rom_variant;
+# tools/hosted/device-bundle.py --host google-sargo): the default ROM plus the host-bridge replacements that QEMU keeps
+# opt-in because a QEMU phone has its own device models (sound through syborg-snd). Add a replacement here once it
+# works on the host side: tools/device.py build nokia-808-rm807 --variant pixel -> hybrid-pixel.img
+[rom.variants.pixel]
+image = "hybrid-pixel.img"
+restore_patches = ["H-audio-hostbridge", "H-sensors-hostbridge", "H-bt-hostbridge", "H-camera-hostbridge"]   # camera: task pixel-camera-device (docs/hostbridge/camera.md "Pixel")
+omit_patches = ["H-bt-ondemand"]           # with H-bt-hostbridge (see variant bt-hostbridge)
+
+
+# H-net-hostbridge (2026-12-01, phone-services.md "Direction", task hb-bca-net): our bcatoisc.dll (src/adaptation/hbbca),
+# the packet-data BCA rawip.dll loads (CommsDat BCAStack "BcaToIsc"), carrying IP datagrams over the host bridge's `net`
+# service (tools/hostbridge/services/net.py, docs/hostbridge/net.md "(a) as built": a Linux TUN on the phone, ICMP echo +
+# a loop socket in QEMU sessions) instead of the ISA data channel to the fake modem. The control plane stays (nokiatsy +
+# the fake modem's GPDS activate the context). Same shadowing as H-hwrm-hostbridge. Not in the default ROM ([rom]
+# omit_patches) until checked: the ROM variant `net-hostbridge` (below) brings it in.
+[[rom.rofs_add]]
+image = 3
+path = "sys/bin/bcatoisc.dll"
+repo = "build/adaptation/hbbca/bcatoisc.dll"
+make = "src/adaptation/hbbca/build.sh"
+hack = "H-net-hostbridge"
+
+# ROM variant net-hostbridge: tools/device.py build nokia-808-rm807 --variant net-hostbridge -> hybrid-net-hostbridge.img
+[rom.variants.net-hostbridge]
+image = "hybrid-net-hostbridge.img"
+restore_patches = ["H-net-hostbridge"]
+
+# H-sensors-hostbridge (2026-12-01, phone-services.md "Direction", task pixel-sensors-build): our SSY plug-ins of the
+# sensor server (src/adaptation/hbsensors: accssy, magnetometer_ssy, prxssy, alsssy; same names, dll uids and
+# implementation uids, the firmware's ECom registration = channel lists kept) over the host bridge's `sensors` service
+# (tools/hostbridge/services/sensors.py, docs/hostbridge/sensors.md "As built": iio-sensor-proxy on the phone, a
+# steppable fake in QEMU sessions, `sydb sensors`) instead of accelerometer.ldd (QEMU syborg-sensor stand-in), the dipro
+# and magnetometer drivers and the ISI ALS messages. Same shadowing as H-hwrm-hostbridge (ROFS3). Not in the default ROM
+# ([rom] omit_patches): QEMU has its own accelerometer model under the original accssy; the Pixel (variant pixel) and
+# the QEMU test variant `sensors-hostbridge` (below) bring it in.
+[[rom.rofs_add]]
+image = 3
+path = "sys/bin/accssy.dll"
+repo = "build/adaptation/hbsensors/accssy.dll"
+make = "src/adaptation/hbsensors/build.sh"
+hack = "H-sensors-hostbridge"
+
+[[rom.rofs_add]]
+image = 3
+path = "sys/bin/magnetometer_ssy.dll"
+repo = "build/adaptation/hbsensors/magnetometer_ssy.dll"
+make = "src/adaptation/hbsensors/build.sh"
+hack = "H-sensors-hostbridge"
+
+[[rom.rofs_add]]
+image = 3
+path = "sys/bin/prxssy.dll"
+repo = "build/adaptation/hbsensors/prxssy.dll"
+make = "src/adaptation/hbsensors/build.sh"
+hack = "H-sensors-hostbridge"
+
+[[rom.rofs_add]]
+image = 3
+path = "sys/bin/alsssy.dll"
+repo = "build/adaptation/hbsensors/alsssy.dll"
+make = "src/adaptation/hbsensors/build.sh"
+hack = "H-sensors-hostbridge"
+
+# ROM variant sensors-hostbridge: the default ROM with our SSYs (QEMU check of the Pixel's sensor path; `sydb sensors`
+# drives them): tools/device.py build nokia-808-rm807 --variant sensors-hostbridge -> hybrid-sensors-hostbridge.img
+[rom.variants.sensors-hostbridge]
+image = "hybrid-sensors-hostbridge.img"
+restore_patches = ["H-sensors-hostbridge"]
+
+# ROM variant no-wlan: the default ROM without our WLAN driver pair (H-wlan-hostbridge; A/B checks): tools/device.py
+# build nokia-808-rm807 --variant no-wlan -> hybrid-no-wlan.img (its own kernel-side-no-wlan.img)
+[rom.variants.no-wlan]
+image = "hybrid-no-wlan.img"
+omit_patches = ["H-wlan-hostbridge"]
+
+# H-bt-hostbridge (2026-12-01, task pixel-bt-hci-transport, docs/hostbridge/bt.md): our h4plushciv2_hctl.dll
+# (src/adaptation/hbbt; same name, dll uid 0x2001cb65 and implementation 0x102056be, the firmware's ECom registration
+# kept), the HCI transport plug-in under Nokia's CoreHCI, in ROFS3 shadowing the XIP original (as H-hwrm-hostbridge),
+# forwarding raw H4 packets to the host bridge's `bt` service (tools/hostbridge/services/bt.py: a scripted controller
+# in QEMU sessions, the HCI user channel of hci0 on the Pixel) instead of BC02.LDD / bc02_uart1.pdd (not in our ROM).
+# Not in the default ROM ([rom] omit_patches) until checked: the ROM variant `bt-hostbridge` brings it in.
+[[rom.rofs_add]]
+image = 3
+path = "sys/bin/h4plushciv2_hctl.dll"
+repo = "build/adaptation/hbbt/h4plushciv2_hctl.dll"
+make = "src/adaptation/hbbt/build.sh"
+hack = "H-bt-hostbridge"
+
+# The variant also drops H-bt-ondemand: with an HCTL that loads, the ESock Bluetooth worker starts at boot as on the
+# phone; on demand, ESock answered btengsrv's StartProtocol (131) KErrBadName and btengsrv died -28 [V IPC trace
+# 2026-12-01, build/evidence/bt-hctl/baseline-btengsrv-ipc.txt].
+[rom.variants.bt-hostbridge]
+image = "hybrid-bt-hostbridge.img"
+restore_patches = ["H-bt-hostbridge"]
+omit_patches = ["H-bt-ondemand"]
+
+# H-camera-hostbridge (2026-12-01, task pixel-camera, docs/hostbridge/camera.md): our cameraplugin.dll (src/adaptation/hbcamera;
+# same name, dll uid 0x101f87db and implementations 0x101f87dc / 0x101f87dd, the firmware's ECom registration kept), the
+# ECam plug-in under ECam.dll / the camera app, in ROFS3 shadowing the XIP original (as H-hwrm-hostbridge): viewfinder
+# and stills from the host bridge's `camera` service (tools/hostbridge/services/camera.py: a test pattern in QEMU
+# sessions, libcamera on the Pixel) instead of camservercore.exe (VideoCore ISP, dies -19 on our boards). Not in the
+# default ROM ([rom] omit_patches): the ROM variants `camera-hostbridge` (QEMU) and `pixel` bring it in.
+[[rom.rofs_add]]
+image = 3
+path = "sys/bin/cameraplugin.dll"
+repo = "build/adaptation/hbcamera/cameraplugin.dll"
+make = "src/adaptation/hbcamera/build.sh"
+hack = "H-camera-hostbridge"
+
+[rom.variants.camera-hostbridge]
+image = "hybrid-camera-hostbridge.img"
+restore_patches = ["H-camera-hostbridge"]
+
+# H-n9-identity (2026-12-02, docs/research/n9-hosted-808.md): the 808 hosted on a Nokia N9 (platform/hosts/nokia-n9.toml,
+# ROM variant `n9`) says what it runs on: Device manager / *#0000# show "Nokia N9", type RM-696, instead of the 808's
+# model and RM-807 (the owner's request). The three version files of resource/versions (product.txt, sw.txt and the
+# Device-section ids 0x10286359/0x1028635A of deviceattributes.ini, read by SysUtil and DeviceTypeInfo) with only
+# model and type changed, added to ROFS3 under the same paths (they shadow ROFS1's). Off in every other ROM.
+[[rom.rofs_add]]
+image = 3
+path = "resource/versions/product.txt"
+repo = "platform/hosts/nokia-n9/versions/product.txt"
+hack = "H-n9-identity"
+
+[[rom.rofs_add]]
+image = 3
+path = "resource/versions/sw.txt"
+repo = "platform/hosts/nokia-n9/versions/sw.txt"
+hack = "H-n9-identity"
+
+[[rom.rofs_add]]
+image = 3
+path = "resource/versions/deviceattributes.ini"
+repo = "platform/hosts/nokia-n9/versions/deviceattributes.ini"
+hack = "H-n9-identity"
+
+[[rom.rofs_add]]
+image = 3
+path = "resource/versions/langsw.txt"
+repo = "platform/hosts/nokia-n9/versions/langsw.txt"
+hack = "H-n9-identity"
+
+[rom.variants.n9]
+image = "hybrid-n9.img"
+restore_patches = ["H-n9-identity"]
+omit_patches = ["H-808-pixel-id"]        # the default ROM's Pixel 3a identity (the N9's own files replace it)
