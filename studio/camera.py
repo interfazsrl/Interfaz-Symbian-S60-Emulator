@@ -100,10 +100,17 @@ class CameraDialog(QDialog):
         layout.setContentsMargins(20, 17, 20, 17)
         layout.setSpacing(11)
         layout.addWidget(label('Windows camera', 'title'))
-        info = label('Preview starts locally. Capturing a photo saves a JPEG and stops the camera. '
-                     'Stop the phone to copy a saved JPEG to its memory card.' if live_runner else
-                     'Use a built-in or USB camera on this PC. Live video stays here and does not '
-                     'feed the Symbian Camera app. Capture saves a JPEG on this PC and stops the preview.')
+        phone = getattr(parent, 'phone', None)
+        if live_runner:
+            description = ('Start a preview, click Use camera in Symbian and open Camera on the phone. '
+                           'Keep this window open while sharing.')
+        elif phone and getattr(parent, 'worker', None):
+            description = (f'{phone.display_name} supports PC preview only. Its native Camera app '
+                           'cannot receive live video. You can still save a JPEG on this PC.')
+        else:
+            description = ('Preview a built-in or USB camera. Capture photo saves a JPEG on this PC '
+                           'and stops the preview. Start a compatible phone for live video in Symbian.')
+        info = label(description)
         info.setWordWrap(True)
         layout.addWidget(info)
         row = QHBoxLayout()

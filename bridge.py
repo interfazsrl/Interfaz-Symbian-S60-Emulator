@@ -124,10 +124,14 @@ installer=None
 prev=None
 scratch=None
 sensor=None
+camera93=None
 hinge=None
 
 def publish_sensor(data):
     """Decode only 640x480 JPEGs and atomically replace the single RAM frame."""
+    if camera93:
+        camera93.publish(data)
+        return
     import base64
     target=Path(sensor.name)/'sensor.rgb'
     if not data:
@@ -184,7 +188,7 @@ def input_loop():
         for line in sys.stdin:
             a=json.loads(line)
             if a[0]=='quit':break
-            if a[0]=='camera' and sensor:
+            if a[0]=='camera' and (sensor or camera93):
                 try:publish_sensor(a[1])
                 except (ValueError,OSError) as exc:
                     print('Camera frame failed:',exc,file=log,flush=True)
@@ -281,6 +285,17 @@ try:
         if not rom:
             from studio_startup import startup_rom
             rom=startup_rom(name,model)
+        camera_type=None
+        if model.partition('@')[0]=='nokia-n93-rm55':
+            try:
+                from camera93_sensor import Camera93Sensor
+                from rom_camera93 import camera_rom, build_provider
+                provider=build_provider(sdk,run)
+                rom=camera_rom(name,model,dll=provider,base_rom=rom)
+                camera_type=Camera93Sensor
+            except (OSError,ValueError,RuntimeError,ImportError,sp.SubprocessError,struct.error) as exc:
+                print('N93 camera unavailable:',exc,file=log,flush=True)
+                studio_live.notify('message','N93 live camera unavailable. Check the engine installation and firmware.')
         graphics_rom=['--rom',str(rom)] if rom else []
         try:
             flags=studio_live.prepare(side,run,fresh=fresh)
@@ -301,12 +316,16 @@ try:
             time.sleep(.025)
         studio_live.notify('storage',studio_storage.defaults(side,internal,external))
         fb=ShmFb(c,ram);fb.frame.connect(frame);refresh=Refresh(fb.timer,16)
+        if camera_type:
+            try:camera93=camera_type(ram)
+            except (OSError,ValueError,RuntimeError,AttributeError) as exc:
+                print('N93 camera connection failed:',exc,file=log,flush=True)
         if model.partition('@')[0]=='nokia-n93-rm55':
             from hinge93 import Hinge
             hinge=Hinge(c)
             threading.Thread(target=hinge.monitor,args=(side/'serial.log',done),daemon=True).start()
         def live():return c.alive()
-    if sensor:print('STUDIO ["camera",true]',file=sys.stderr,flush=True)
+    if sensor or camera93:print('STUDIO ["camera",true]',file=sys.stderr,flush=True)
     if installer:installer.start()
     t=threading.Thread(target=input_loop,daemon=True);t.start()
     guard=QTimer();guard.timeout.connect(lambda: app.quit() if done.is_set() else None);guard.start(100)
@@ -316,6 +335,7 @@ finally:
     done.set()
     if scratch:scratch.cleanup()
     if sensor:sensor.cleanup()
+    if camera93:camera93.cleanup()
     if started:stop()
     if installer and installer.is_alive():installer.join(2)
     if installer:

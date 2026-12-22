@@ -30,7 +30,7 @@ def _open():
     zones = _pad(361, 1382, 163, 154, 32)
     zones.update({
         'display': _box(139,199,585,758),
-        'display-left': _box(132,103,218,156), 'display-right': _box(506,103,593,156),
+        'display-right': _box(132,103,218,156), 'display-left': _box(506,103,593,156),
         'f5': [(175,1318),(192,1305),(291,1305),(276,1332),(271,1379),(175,1379)],
         'f2': [(175,1385),(271,1385),(276,1436),(290,1459),(191,1459),(175,1440)],
         'f16': _box(650,1017,677,1176),
@@ -56,7 +56,8 @@ def _landscape():
     zones = _pad(589,681,148,143,30)
     zones.update({
         'display': _box(633,93,1175,475),
-        'display-left': _box(1215,93,1266,161), 'display-right': _box(1215,411,1266,477),
+        # In Landscape the top command is the right softkey (Exit).
+        'display-right': _box(1215,93,1266,161), 'display-left': _box(1215,411,1266,477),
         'f5': _box(515,762,587,851), 'f2': _box(592,762,665,851),
         'f7': _box(515,547,587,603), 'f3': _box(592,547,665,603),
         'f16': _box(217,390,387,422),
@@ -72,7 +73,7 @@ def _camera():
     zones = _pad(1083,398,101,103,21)
     zones.update({
         'display': _box(223,89,730,462),
-        'display-left': _box(128,81,181,154), 'display-right': _box(128,393,181,467),
+        'display-right': _box(128,81,181,154), 'display-left': _box(128,393,181,467),
         'f16': rect(984,121,106,106,True),
         'zoom-in': [(953,128),(968,101),(1000,86),(1076,86),(1104,113),(1145,152),
                     (1145,173),(1094,173),(1084,135),(1060,116),(1010,116),(980,142),(978,173),(948,173)],
@@ -89,7 +90,7 @@ def _place(zones, cx, cy, sx, sy, x, y):
 def _open_photo():
     zones = _place(_open(),361,1382,.484,.527,389,743)
     zones.update(display=_box(291,152,496,413),
-                 **{'display-left':_box(286,103,327,131), 'display-right':_box(461,103,498,131),
+                 **{'display-right':_box(286,103,327,131), 'display-left':_box(461,103,498,131),
                     'f16':_box(527,546,541,632)})
     return zones
 
@@ -97,7 +98,7 @@ def _open_photo():
 def _landscape_photo():
     zones = _place(_landscape(),589,681,.481,.49,380,363)
     zones.update(display=_box(406,73,659,261),
-                 **{'display-left':_box(681,72,708,105), 'display-right':_box(681,230,708,263),
+                 **{'display-right':_box(681,72,708,105), 'display-left':_box(681,230,708,263),
                     'f16':_box(201,218,291,237)})
     return zones
 
@@ -105,7 +106,7 @@ def _landscape_photo():
 def _camera_photo():
     zones = _place(_camera(),1083,398,.312,.312,333,243)
     zones.update(display=_box(71,150,222,266),
-                 **{'display-left':_box(44,147,61,169), 'display-right':_box(44,243,61,265),
+                 **{'display-right':_box(44,147,61,169), 'display-left':_box(44,243,61,265),
                     'camera-mode':_box(322,264,341,279), 'flash':_box(322,281,341,296)})
     return zones
 
@@ -138,9 +139,24 @@ def fold_view(path):
     return layout[0] if layout else None
 
 
-def fold_template(path):
-    layout = _layout(path)
-    if not layout:
-        return None
+def _normalized(layout):
     _,width,height,create = layout
     return {key: [[x/width, y/height] for x,y in pts] for key,pts in create().items()}
+
+
+def fold_template(path):
+    layout = _layout(path)
+    return _normalized(layout) if layout else None
+
+
+def restore_flip_keys(view, image, zones):
+    """Correct the two old default regions on saved skins, preserving hand-drawn keys."""
+    for layout in _ART.values():
+        if layout[:3] != (view, image.width(), image.height()):
+            continue
+        defaults = _normalized(layout)
+        if (zones.get('display-left') == defaults['display-right']
+                and zones.get('display-right') == defaults['display-left']):
+            return {**zones, 'display-right': zones['display-left'], 'display-left': zones['display-right']}
+        break
+    return zones

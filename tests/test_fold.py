@@ -15,12 +15,14 @@ class N93Skins(TestCase):
         samples = {
             'Open': ('N93-open.png', {
                 'display': (360, 474), 'f6': (361, 1382), '9': (496, 1853),
+                'display-right': (175, 129), 'display-left': (549, 129),
                 'up': (361, 1328), 'right': (415, 1382),
                 'down': (361, 1436), 'left': (307, 1382),
                 'f8': (311, 1522), 'f2': (217, 1425), 'f3': (503, 1425),
             }),
             'Landscape': ('N93-landscape.png', {
                 'display': (880, 270), 'f6': (589, 681), '9': (1064, 570),
+                'display-right': (1240, 127), 'display-left': (1240, 444),
                 'up': (589, 632), 'right': (638, 681),
                 'down': (589, 730), 'left': (540, 681),
                 '3': (869, 570), '1': (869, 800), 'f10': (1121, 567),
@@ -28,6 +30,7 @@ class N93Skins(TestCase):
             }),
             'Camera 90': ('N93-camera-90.png', {
                 'display': (480, 275), 'f16': (1037, 174), 'f6': (1083, 399),
+                'display-right': (154, 117), 'display-left': (154, 430),
                 'up': (1083, 361), 'right': (1120, 398),
                 'down': (1083, 435), 'left': (1046, 398),
                 'camera-mode': (1081, 493), 'flash': (1081, 542),

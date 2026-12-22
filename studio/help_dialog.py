@@ -89,8 +89,10 @@ TOPICS = (
     )),
     ('PC camera', 'Use a PC camera', (
         ('Start a preview', 'Open PC camera from the menu, select a camera and click Start preview.'),
-        ('Share with Symbian', 'On a running 3650, 7650, 6600, 6630 or N70, click Use camera in Symbian. '
-         'Keep the preview open while using the phone camera. Other models support preview or JPEG transfer only.'),
+        ('Share with Symbian', 'On a running 3650, 7650, 6600, 6630, N70 or N93, click Use camera in Symbian. '
+         'Keep the preview open and launch Camera on the phone. Other models support preview or JPEG transfer only.'),
+        ('Use the N93 camera', 'Choose Landscape for a horizontal viewfinder. Press the center key to take a photo. '
+         'Video recording is unavailable. Stop sharing disconnects the phone. Stop preview turns off the PC camera.'),
         ('Copy a photo', r'On phones that support transfers, stop the phone and open PC camera. Use Capture photo or Choose JPEG, '
          r'then click Send to phone to copy the image to E:\Images.'),
     )),

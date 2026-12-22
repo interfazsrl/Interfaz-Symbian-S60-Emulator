@@ -15,7 +15,7 @@ from concurrent.futures import ThreadPoolExecutor
 from base64 import b64encode
 from PySide6.QtCore import QBuffer, QIODevice, Qt
 
-CAMERA_MODELS = frozenset(('nokia3650','nokia7650','nokia6600','nokia6630','nokian70'))
+CAMERA_MODELS = frozenset(('nokia3650','nokia7650','nokia6600','nokia6630','nokian70','nokia-n93-rm55'))
 
 def _sensor_jpeg(image):
     """Center crop to the 4:3 sensor. Run outside the GUI thread."""
@@ -166,7 +166,8 @@ class Runner(QThread):
                 if self.model.board_code=='RM-530':
                     publish_helper(s,ROOT/'guest/keyboard_e72.py','engine/keyboard_e72.py')
                 if self.model.board_code=='RM-55':
-                    publish_helper(s,ROOT/'guest/hinge93.py','engine/hinge93.py')
+                    for helper in ('hinge93.py','rom_camera93.py','camera93_sensor.py'):
+                        publish_helper(s,ROOT/'guest'/helper,'engine/'+helper)
             if self.action!='build':
                 helper='studio_card.py' if self.model.legacy else 'studio_storage.py'
                 publish_helper(s,ROOT/helper,'engine/'+helper)
@@ -205,6 +206,9 @@ class Runner(QThread):
                 if self.model.engine=='nokian70':
                     s.put(str(ROOT/'guest/build_n70.py'),'engine/studio-guest/build_n70.py')
                 else:
+                    if self.model.board_code=='RM-55':
+                        for helper in ('build_camera93.sh','camera93.def','camera93.cpp','camera93_base.h','camera93_sensor.h'):
+                            publish_helper(s,ROOT/'guest'/helper,'engine/studio-guest/'+helper)
                     for helper in ('icon_color.py','icon_pixmap.py','icon_raster.py'):
                         publish_helper(s,ROOT/'guest'/helper,'engine/'+helper)
                     publish_helper(s,ROOT/'guest/build_icons.py','engine/studio_icons.py')

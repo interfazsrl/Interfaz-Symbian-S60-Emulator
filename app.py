@@ -56,6 +56,7 @@ class Studio(QMainWindow):
         self.profile_error=profile_error
         self.worker=None;self.closing=False;self.used=False;self.editing=False;self.problem=None;self.last=''
         self.live_ready=False;self.sending_package=False;self.flip_frame=None
+        self.camera_window=None
         base=panel('main');self.setCentralWidget(base)
         root=QVBoxLayout(base);root.setSpacing(0);root.setContentsMargins(0,0,0,0)
         self.splitter=QSplitter(Qt.Horizontal)
@@ -233,6 +234,7 @@ class Studio(QMainWindow):
         self.face.setFocus()
     def choose(self,i):
         if i<0:return
+        if self.camera_window:self.camera_window.close()
         m=PHONES[i];self.phone=m
         self.flip_frame=None
         self.face.rotation=0
@@ -350,25 +352,24 @@ class Studio(QMainWindow):
         from studio.camera import CameraDialog
         from studio.runner import CAMERA_MODELS
         self.release()
-        if self.worker and self.worker.action=='run' and self.phone.engine in CAMERA_MODELS:
-            # Keep phone controls available while the user shares a preview.
-            if not getattr(self,'camera_window',None):
+        if self.worker and (self.worker.action!='run' or self.worker.stopping):return
+        if not self.camera_window:
+            if self.worker and self.phone.engine in CAMERA_MODELS:
                 dialog=CameraDialog(self,can_transfer=False,live_runner=self.worker)
-                self.camera_window=dialog
-                dialog.finished.connect(self._camera_closed)
-                dialog.show()
-            self.camera_window.raise_()
-            self.camera_window.activateWindow()
-            return
-        dialog=CameraDialog(self,can_transfer=not self.worker and self.package.isEnabled())
-        dialog.exec()
-        path=dialog.transfer_path
-        dialog.deleteLater()
-        if path and not self.worker and self.package.isEnabled():self.launch('photo',[(path,path.name)])
-        self.face.setFocus()
-    def _camera_closed(self):
+            else:
+                dialog=CameraDialog(self,can_transfer=not self.worker and self.package.isEnabled())
+            self.camera_window=dialog
+            dialog.finished.connect(self._camera_closed)
+            dialog.show()
+        if self.camera_window.isMinimized():self.camera_window.showNormal()
+        self.camera_window.raise_()
+        self.camera_window.activateWindow()
+    def _camera_closed(self,result):
         window,self.camera_window=self.camera_window,None
+        path=window.transfer_path if result==QDialog.Accepted else None
         window.deleteLater()
+        if path and not self.worker and self.package.isEnabled():
+            self.launch('photo',[(path,path.name)])
         self.face.setFocus()
     def open_card(self):
         if self.worker or not self.card.isEnabled():return
@@ -421,6 +422,7 @@ class Studio(QMainWindow):
             QMessageBox.warning(self,'Add package',message)
     def launch(self,action,pairs=(),version=None):
         if self.worker:return
+        if self.camera_window:self.camera_window.close()
         self.problem=None;self.last=''
         if self.phone.engine:self.used=True
         w=self.worker=Runner(self.phone,action,pairs)
@@ -454,7 +456,7 @@ class Studio(QMainWindow):
             if view=='Media':self.send_view_key('media-open')
             elif self.phone.board_code=='RM-55' and view!='Open':self.send_view_key(FLIP_KEYS[view])
     def finished(self):
-        if getattr(self,'camera_window',None):self.camera_window.close()
+        if self.camera_window:self.camera_window.close()
         self.flip_frame=None
         self.uptime.stop();self.note.hide();self.note.clear()
         self.face.fps.hide()
@@ -538,6 +540,7 @@ class Studio(QMainWindow):
         self.help_window.raise_()
         self.help_window.activateWindow()
     def closeEvent(self,e):
+        if self.camera_window:self.camera_window.close()
         if self.worker:
             e.ignore()
             if self.worker.action=='run':

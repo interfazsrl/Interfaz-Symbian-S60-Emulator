@@ -31,7 +31,7 @@ class RunnerCameraFrames(TestCase):
         self.assertFalse(unsupported.camera_frame(self.image))
         self.assertFalse(unsupported.camera_frame(None))
         self.assertTrue(unsupported.pending.empty())
-        for code in ('RM-84', 'RM-1', 'NHL-10', 'NHL-8', 'NHL-2NA'):
+        for code in ('RM-84', 'RM-1', 'NHL-10', 'NHL-8', 'NHL-2NA', 'RM-55'):
             with self.subTest(code=code):
                 session = self.ready(code)
                 self.assertTrue(session.camera_available)

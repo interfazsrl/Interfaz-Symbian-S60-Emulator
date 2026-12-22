@@ -171,6 +171,9 @@ class Editor(QFrame):
         self.face.set_skin_size(*DEFAULT_SIZE);self.face.fit();self.face.setFocus()
     def load(self,img,zones,size=DEFAULT_SIZE,*,photo=True):
         self.has_photo=photo
+        if self.model.board_code=='RM-55':
+            from .fold import restore_flip_keys
+            zones=restore_flip_keys(self.view,img,zones)
         self.face.load(img,zones,size);self.encoded=None
         self.face.set_target('display')
         self.group.blockSignals(True);self.group.setCurrentIndex(0);self.group.blockSignals(False)

@@ -241,6 +241,49 @@ class TestStudio(TestCase):
                 [('key',k,d) for k in ('f13','f17','f14','f5') for d in (True,False)])
         finally:self.w.worker=None
 
+    def test_n93_flip_softkeys(self):
+        from unittest.mock import Mock
+        from PySide6.QtGui import QImage
+        self.choose('RM-55')
+        worker=Mock(action='run',stopping=False)
+        self.w.worker=worker
+        try:
+            frame=QImage(240,320,QImage.Format_RGB32)
+            frame.fill(Qt.black)
+            for view,lcd,pad in (
+                ('Open', ((175,129),(549,129)), ((506,1342),(216,1342))),
+                ('Landscape', ((1240,127),(1240,444)), ((550,575),(550,806))),
+                ('Camera 90', ((154,117),(154,430)), ()),
+            ):
+                with self.subTest(view=view):
+                    self.w.view.setCurrentText(view)
+                    self.app.processEvents()
+                    self.w.show_frame(frame)
+                    worker.reset_mock()
+                    for x,y in lcd+pad:
+                        self.click(x/self.f.image.width(),y/self.f.image.height())
+                    QTest.keyClick(self.f,Qt.Key_F5)
+                    QTest.keyClick(self.f,Qt.Key_F7)
+                    expected=('f7','f5')*(2 if pad else 1)+('f5','f7')
+                    self.assertEqual([x.args for x in worker.send.call_args_list],
+                        [('key',k,d) for k in expected for d in (True,False)])
+        finally:self.w.worker=None
+
+    def test_n93_saved_flip_key_upgrade_preserves_edits(self):
+        self.choose('RM-55')
+        for view in ('Open','Landscape','Camera 90'):
+            with self.subTest(view=view):
+                self.w.view.setCurrentText(view)
+                zones=self.f.zones
+                left,right='display-left','display-right'
+                old={**zones,left:zones[right],right:zones[left],'f8':rect(.18,.18,.04,.04)}
+                self.ed.load(self.f.image,old,(110,120))
+                self.assertEqual(self.f.zones,{**zones,'f8':old['f8']})
+                self.assertEqual(self.f.skin_size,(110,120))
+                custom={**old,left:rect(.1,.2,.04,.04)}
+                self.ed.load(self.f.image,custom)
+                self.assertEqual(self.f.zones,custom)
+
     def test_n93_pad_and_keyboard_dispatch_the_same_directions(self):
         from unittest.mock import Mock
         from PySide6.QtGui import QImage

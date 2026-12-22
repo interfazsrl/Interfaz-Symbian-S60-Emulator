@@ -12,6 +12,8 @@ from studio.devices import Phone, PHONES
 
 
 class FakeRunner(QObject):
+    camera_available = False
+    camera_ready = Signal(bool)
     frame = Signal(QImage)
     message = Signal(str)
     failed = Signal(str)
@@ -174,3 +176,55 @@ class TestInstallUI(TestCase):
             self.w.camera_dialog()
         dialog.assert_called_once_with(self.w, can_transfer=False)
         self.assertIs(self.w.worker, session)
+        dialog.return_value.exec.assert_not_called()
+        dialog.return_value.show.assert_called_once()
+
+    def test_running_n93_preview_keeps_phone_interactive(self):
+        from PySide6.QtCore import Qt
+        from PySide6.QtTest import QTest
+        from studio.camera import CameraDialog
+        w = self.w
+        w.setAttribute(Qt.WA_DontShowOnScreen)
+        w.show()
+        w.list.setCurrentRow(next(i for i, phone in enumerate(PHONES) if phone.code == 'RM-55'))
+        session = self.ready()
+        def make(*args, **kwargs):
+            d = CameraDialog(*args, **kwargs)
+            d.setAttribute(Qt.WA_DontShowOnScreen)
+            return d
+        with patch('studio.camera.CameraDialog', side_effect=make), patch('studio.camera.QMediaDevices', None):
+            w.camera.trigger()
+            preview = w.camera_window
+            self.assertTrue(preview.isVisible())
+            self.assertFalse(preview.isModal())
+            self.assertIsNone(self.app.activeModalWidget())
+            self.assertFalse(preview.can_transfer)
+            self.assertIs(preview.live_runner, session)
+            w.camera.trigger()
+            self.assertIs(w.camera_window, preview)
+            QTest.mouseClick(w.start, Qt.LeftButton)
+            self.assertTrue(session.stopping)
+            session.finished.emit()
+            self.assertIsNone(w.camera_window)
+            self.assertFalse(preview.isVisible())
+
+    def test_stopped_camera_transfer_is_bound_to_selected_phone(self):
+        from PySide6.QtCore import Qt
+        from studio.camera import CameraDialog
+        w = self.w
+        first = CameraDialog(w, True)
+        second = CameraDialog(w, True)
+        for dialog in (first, second):
+            dialog.setAttribute(Qt.WA_DontShowOnScreen)
+        with patch('studio.camera.CameraDialog', side_effect=[first, second]):
+            w.camera_dialog()
+            self.assertFalse(first.isModal())
+            w.list.setCurrentRow(next(i for i, p in enumerate(PHONES) if p.code == 'RM-55'))
+            self.assertIsNone(w.camera_window)
+            self.assertIsNone(w.worker)
+            w.camera_dialog()
+            second.transfer_path = Path('photo.jpg')
+            second.accept()
+            self.assertIsNone(w.camera_window)
+            self.assertEqual(w.worker.action, 'photo')
+            self.assertEqual(w.worker.pairs, [(Path('photo.jpg'), 'photo.jpg')])

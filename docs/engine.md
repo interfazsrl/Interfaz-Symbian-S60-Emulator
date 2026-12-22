@@ -21,6 +21,15 @@ For N95 8GB animated icons and live package installation, use your own S60 3rd E
 
 The installer copies the headers and ARM import libraries into the offline engine and checks them by building the device helper. It leaves an existing SDK intact.
 
+## PC camera
+
+1. Start a 3650, 7650, 6600, 6630, N70 or N93. Open **PC camera** from the emulator menu.
+2. Select your built-in or USB camera and click **Start preview**. Click **Use camera in Symbian** to share it with the running phone.
+3. Keep the preview open and launch **Camera** on the phone. You can move the preview window and continue to click the phone.
+4. Click **Stop sharing** to disconnect the phone. **Stop preview** or closing the window also turns off the PC camera.
+
+On the N93, use **Landscape** for the horizontal viewfinder and press the center key for a still photo. The emulator builds a camera adapter locally and uses a separate boot image. Your imported files stay unchanged. Video recording and audio playback are unavailable.
+
 ## Troubleshooting
 
 - Run `& ".\Setup Engine.cmd" --check` in PowerShell to check the host requirements without starting the engine.

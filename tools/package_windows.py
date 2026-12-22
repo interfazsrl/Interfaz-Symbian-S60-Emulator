@@ -32,7 +32,7 @@ def include(file):
         return file.name in {"app.py", "bridge.py", "machine.py", "setup_engine.py"} or (
             file.name.startswith("studio_") and file.suffix == ".py")
     if file.parts[0] == "guest":
-        return file.suffix.lower() in {".py", ".sh", ".mmp", ".cpp", ".h", ".txt", ".toml"}
+        return file.suffix.lower() in {".py", ".sh", ".mmp", ".cpp", ".h", ".def", ".txt", ".toml"}
     if file.parts[0] == "studio":
         return file.suffix == ".py"
     if file.parts[0] == "assets":
