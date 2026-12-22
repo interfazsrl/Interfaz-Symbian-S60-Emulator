@@ -31,6 +31,6 @@ Use **Add profile** below the phone list to enter a name and product code. Choos
 
 <table width="100%">
   <tr>
-    <td><strong>Images DISCLAIMER: The phone images used on the skins for each profile included in this project (Ex, The Nokia N93, N95, 6600 front) were generated using AI, do not use them as standard references.<strong></td>
+    <td><strong>Images DISCLAIMER: The phone images used on the skins for each profile included in this project (Ex, The Nokia N93, N95, 6600 front) were generated using AI, they may contain small differences between the real phone models.<strong></td>
   </tr>
 </table>
