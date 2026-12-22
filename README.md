@@ -2,7 +2,7 @@
 
 <table width="100%">
   <tr>
-    <td><strong>AI WARNING: The development of this project was partially assisted by the AI<strong></td>
+    <td><strong>AI WARNING: The development of this project was partially assisted by the AI. DO NOT REMOVE THE NOTICE IF FORKING THE PROJECT<strong></td>
   </tr>
 </table>
 
