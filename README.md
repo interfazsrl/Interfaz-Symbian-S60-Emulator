@@ -1,5 +1,11 @@
 # Interfaz Symbian S60 Emulator
 
+<table width="100%">
+  <tr>
+    <td><strong>AI WARNING: The development of this project was partially assisted by the AI<strong></td>
+  </tr>
+</table>
+
 Run Symbian S60 on Windows with [Qembian](https://github.com/emgfc/qembian). Choose from 16 phone profiles or create your own.
 
 [Download for Windows x64](https://github.com/interfazsrl/Interfaz-Symbian-S60-Emulator/releases/latest) | [Engine setup](docs/engine.md)
