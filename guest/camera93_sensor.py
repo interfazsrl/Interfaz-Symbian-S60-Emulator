@@ -165,6 +165,17 @@ class Camera93Sensor:
             if self.ram[base:base + IDENTITY.size] == header and not self._swap(base, token | busy, token):
                 self._swap(base, busy, 0)  # guest closed while the host was writing
 
+    def requesting(self):
+        """Only advancing viewfinder reads can request the PC camera."""
+        with self.lock:
+            if self.ram.closed:
+                return False
+            # A normal publish has already observed this reader. Avoid
+            # consuming its next request when a frame is on the way.
+            if self.slots and time.monotonic() - self.last_active < 0.4:
+                return True
+            return self._find_reader()
+
     def publish(self, data):
         with self.lock:
             if self.ram.closed:

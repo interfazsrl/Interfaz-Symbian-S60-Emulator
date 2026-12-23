@@ -145,12 +145,14 @@ class CameraEngineTests(unittest.TestCase):
         subprocess.run(['cc', '-std=gnu11', '-O2', '-I', ROOT / 'guest', '-I', HW,
                         'test.c', '-lm', '-o', 'sample'], cwd=self.root, check=True, timeout=30)
         frame = self.root / 'sensor.rgb'
-        env = dict(os.environ, IFZ_CAMERA_FRAME=str(frame))
+        request = self.root / 'request'
+        env = dict(os.environ, IFZ_CAMERA_FRAME=str(frame), IFZ_CAMERA_REQUEST=str(request))
 
         def run(*args):
             subprocess.run([self.root / 'sample', *args], env=env, check=True, timeout=10)
 
         run()
+        self.assertTrue(request.is_file())
         payload = (b'\xff\x00\x00' * 320 + b'\x00\x00\xff' * 320) * 480
         for data in (payload[:-1], payload + b'!'):
             frame.write_bytes(data)

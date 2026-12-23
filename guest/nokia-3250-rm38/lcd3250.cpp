@@ -75,7 +75,12 @@ public:
             case 0x2009: s[0] = rotation; return KErrNone;
             case 0x200a:
                 if (s[0] > 3) return KErrArgument;
-                rotation = s[0]; return KErrNone;
+                // ScDv writes 208 pixels per row in landscape and 176 in
+                // portrait. The virtual LCD rotates that memory layout
+                // back onto the portrait panel, including on camera exit.
+                rotation = s[0];
+                WriteReg(KHwBaseClcd, 4, (4 - rotation) & 3);
+                return KErrNone;
             default: return DTableStubChannel::Request(fn, a1, a2);
             }
         }

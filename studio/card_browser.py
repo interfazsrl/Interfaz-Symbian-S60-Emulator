@@ -3,10 +3,10 @@ from pathlib import Path
 from datetime import datetime, timezone
 import tempfile
 from PySide6.QtCore import Qt, QTimer, QSize, QMimeData, QUrl, QEvent
-from PySide6.QtGui import QDrag, QShortcut, QKeySequence
+from PySide6.QtGui import QColor, QDrag, QPainter, QPen, QShortcut, QKeySequence
 from PySide6.QtWidgets import (QAbstractItemView, QApplication, QDialog, QFileDialog, QHBoxLayout,
     QHeaderView, QInputDialog, QLineEdit, QMenu, QMessageBox, QSizePolicy, QStyle,
-    QTreeWidget, QTreeWidgetItem, QVBoxLayout)
+    QTreeWidget, QTreeWidgetItem, QVBoxLayout, QWidget)
 from .card_transfer import CardJob
 from .design import button, label
 from .memory import storage_layout, storage_mb
@@ -48,6 +48,44 @@ class Entry(QTreeWidgetItem):
         return value(self) < value(other)
 
 
+class LoadingRing(QWidget):
+    def __init__(self, parent):
+        super().__init__(parent)
+        self.setAttribute(Qt.WA_TransparentForMouseEvents)
+        self.setAccessibleName('Loading folder')
+        self.setFixedSize(44, 44)
+        self.angle = 0
+        self.timer = QTimer(self)
+        self.timer.setInterval(30)
+        self.timer.timeout.connect(self.advance)
+        self.hide()
+
+    def advance(self):
+        self.angle = (self.angle + 12) % 360
+        self.update()
+
+    def showEvent(self, event):
+        self.timer.start()
+        super().showEvent(event)
+
+    def hideEvent(self, event):
+        self.timer.stop()
+        super().hideEvent(event)
+
+    def paintEvent(self, event):
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.Antialiasing)
+        painter.setPen(Qt.NoPen)
+        painter.setBrush(QColor('#fffdfa'))
+        painter.drawEllipse(self.rect())
+        ring = self.rect().adjusted(7, 7, -7, -7)
+        painter.setBrush(Qt.NoBrush)
+        painter.setPen(QPen(QColor('#ebe5de'), 3))
+        painter.drawEllipse(ring)
+        painter.setPen(QPen(QColor('#ff4800'), 3, Qt.SolidLine, Qt.RoundCap))
+        painter.drawArc(ring, -self.angle * 16, 105 * 16)
+
+
 class FileList(QTreeWidget):
     def __init__(self, browser):
         super().__init__(browser)
@@ -57,6 +95,11 @@ class FileList(QTreeWidget):
         self.setAcceptDrops(True)
         self.setDefaultDropAction(Qt.CopyAction)
         self.setDropIndicatorShown(False)
+        self.loader = LoadingRing(self.viewport())
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self.loader.move(self.viewport().rect().center() - self.loader.rect().center())
 
     def startDrag(self, actions):
         self.browser.export_selection('drag')
@@ -82,6 +125,7 @@ class CardBrowser(QDialog):
         self.setAcceptDrops(True)
         self.phone = phone
         self.job = None
+        self.closing = False
         self.parts = []
         self.ready = False
         self.back_stack, self.forward_stack = [], []
@@ -170,7 +214,7 @@ class CardBrowser(QDialog):
         self.back.setEnabled(enabled and bool(self.back_stack))
         self.forward.setEnabled(enabled and bool(self.forward_stack))
         self.refresh.setEnabled(idle)
-        self.close_button.setEnabled(idle)
+        self.close_button.setEnabled(idle or self.job.operation == 'list')
         for widget in (self.address, self.files, self.mkdir, self.upload):
             widget.setEnabled(enabled)
         self.download.setEnabled(enabled and bool(self.files.selectedItems()))
@@ -397,15 +441,20 @@ class CardBrowser(QDialog):
         self.job.purpose = purpose
         self.job.ask_user = True
         self.job.conflicts.connect(self.resolve,Qt.QueuedConnection)
-        self.status.setText('Opening the virtual card...')
+        self.status.clear()
         self.job.progress.connect(self.status.setText)
         self.job.finished.connect(self.finished_job)
         self.controls()
+        self.files.loader.setVisible(op == 'list')
         self.job.start()
 
     def finished_job(self):
         job, self.job = self.job, None
+        self.files.loader.hide()
         job.deleteLater()
+        if self.closing:
+            super().reject()
+            return
         if job.error:
             self.address.setText('E:\\'+'\\'.join(self.parts))
             self.controls()
@@ -441,7 +490,7 @@ class CardBrowser(QDialog):
         self.files.setSortingEnabled(True)
         count = len(job.result)
         summary = { 'export':'Download complete.', 'rename':'Item renamed.', 'delete':'Selection deleted.',
-                    'mkdir':'Folder created.' }.get(job.operation, 'Drop files or folders here to upload.')
+                    'mkdir':'Folder created.' }.get(job.operation, '')
         if job.operation=='upload':
             summary = '    /    '.join(f'{job.stats.get(k,0)} {k}' for k in ('uploaded','replaced','skipped'))
         if job.purpose=='moved':
@@ -450,7 +499,8 @@ class CardBrowser(QDialog):
             summary = 'Copy cancelled.'
         elif job.operation=='export' and job.stats.get('skipped'):
             summary = f"Download complete. Skipped {job.stats['skipped']} existing files."
-        self.status.setText(('1 item' if count == 1 else f'{count} items') + '    /    ' + summary)
+        total = '1 item' if count == 1 else f'{count} items'
+        self.status.setText(total + ('    /    ' + summary if summary else ''))
         self.controls()
         self.files.setFocus()
         if job.purpose in ('copy','drag') and not job.stats.get('cancelled'):
@@ -459,9 +509,13 @@ class CardBrowser(QDialog):
     def reject(self):
         if self.job is None:
             super().reject()
+        elif self.job.operation == 'list':
+            self.closing = True
+            self.job.requestInterruption()
 
     def closeEvent(self, event):
         if self.job is not None:
             event.ignore()
+            self.reject()
         else:
             super().closeEvent(event)

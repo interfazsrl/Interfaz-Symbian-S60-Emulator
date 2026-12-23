@@ -61,7 +61,7 @@ def icon_rom(name, model, run):
     return cache / 'icons.img'
 
 
-def _compose(root, original, stage, model):
+def _compose(root, original, stage, model, kernel=None):
     # A minimal, isolated build tree keeps generated GL data, composition
     # manifests, symbols and logs out of the original profile directories.
     for rel in ('tools', 'src/sygl', 'models/' + MODEL):
@@ -95,7 +95,7 @@ def _compose(root, original, stage, model):
     command = ('import sys; sys.path.insert(0, "tools"); import device; '
                'device.build(device.load(sys.argv[1]), standins=False, '
                'hosted_kernel=sys.argv[2], out=sys.argv[3])')
-    subprocess.run(['python3', '-I', '-c', command, model, original / 'kernel-side.img',
+    subprocess.run(['python3', '-I', '-c', command, model, kernel or original / 'kernel-side.img',
                     stage / 'result/icons.img'], cwd=stage, env=env, check=True)
 
 

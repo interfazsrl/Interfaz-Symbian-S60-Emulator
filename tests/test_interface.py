@@ -50,6 +50,9 @@ class InterfaceTests(TestCase):
 
     def test_phone_menu_and_about(self):
         w = self.window
+        self.assertEqual(w.camera.text(),'Host camera')
+        self.assertNotIn('Windows',str(TOPICS))
+        self.assertFalse(any('Windows' in action.text()+action.toolTip() for action in w.menu.actions()))
         menu = w.menu
         menu.setAttribute(Qt.WA_DontShowOnScreen)
         self.assertEqual(menu.actions()[-2:], [w.help, w.about])
@@ -82,7 +85,8 @@ class InterfaceTests(TestCase):
         self.assertEqual(w.splitter.handleWidth(),1)
         self.assertTrue(w.side.isAncestorOf(w.add))
         self.assertEqual(w.view.parentWidget().objectName(),'bottom')
-        self.assertFalse(w.note.isVisible())
+        self.assertFalse(hasattr(w,'uptime'))
+        self.assertFalse(hasattr(w,'note'))
         self.assertFalse(any('NOKIA PHONES' in x.text() for x in w.findChildren(QLabel)))
         for width, side in [(1170, 340), (877, 206), (1170, 288)]:
             w.resize(width, 676)

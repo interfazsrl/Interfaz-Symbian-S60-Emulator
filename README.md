@@ -2,7 +2,7 @@
 
 <table width="100%">
   <tr>
-    <td><strong>AI DISCLAIMER: The development of this project was partially assisted by the AI. Please do not remove the notice if you fork this project<strong></td>
+    <td><strong>AI DISCLAIMER: The development of this project was partially assisted by the AI. Please do not remove the notice if you fork this project</strong></td>
   </tr>
 </table>
 
@@ -15,6 +15,8 @@ Run Symbian S60 on Windows with [Qembian](https://github.com/emgfc/qembian). Cho
 3. Open **Interfaz Symbian S60 Emulator**, select a phone and choose **Import ROM** from the menu. Select the extracted files, confirm the import and click **Start**.
 
 Use **Add profile** below the phone list to enter a name and product code. Choose a similar phone to reuse its controls and firmware file mapping. Compatibility varies by model and firmware.
+
+Internet and Bluetooth are off by default. On supported phones, Symbian apps can start the host webcam automatically. Turn off **Automatic camera access** in the menu to share it manually.
 
 ## Screenshots
 
@@ -31,6 +33,6 @@ Use **Add profile** below the phone list to enter a name and product code. Choos
 
 <table width="100%">
   <tr>
-    <td><strong>Images DISCLAIMER: The phone images used on the skins for each profile included in this project (Ex, The Nokia N93, N95, 6600 front) were generated using AI, they may contain small differences between the real phone models.<strong></td>
+    <td><strong>Images DISCLAIMER: The phone images used on the skins for each profile included in this project (Ex, The Nokia N93, N95, 6600 front) were generated using AI, they may contain small differences between the real phone models.</strong></td>
   </tr>
 </table>

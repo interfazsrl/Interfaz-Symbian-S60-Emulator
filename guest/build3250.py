@@ -1,4 +1,5 @@
 """Compose the 3250 split XIP with the Qembian moving-model Symbian 9.1 kernel."""
+from contextlib import contextmanager
 import hashlib
 import json
 from pathlib import Path
@@ -75,16 +76,15 @@ def _inputs(inbox, files, profile, product=None):
     return paths, match[1]
 
 
-def _compose(device, prof):
-    from arm926 import configure
-    configure()
+@contextmanager
+def standin_script():
+    """Keep the original display, startup and playback fixes on every kernel build."""
     # The language extension is linked at FC000000. A stock 64 MiB staging
     # limit would put the kernel inside the extension. Keep the larger limit
     # private to this build, including the second invocation in the container.
     base = Path('scripts/build-standins.sh').read_text()
     if base.count('romsize=0x4000000') != 1 or base.count('/work/scripts/build-standins.sh') != 1:
         raise RuntimeError('Unexpected stand-in builder version.')
-    original = device._run
     with tempfile.TemporaryDirectory(dir='build', prefix='rm38-') as tmp:
         staged = Path(tmp) / 'standins.sh'
         text = base.replace('romsize=0x4000000', 'romsize=0x6000000')
@@ -123,6 +123,14 @@ sed -i 's/d_display\\.ldd/lcd.ldd/' "$DST/d_display/d_display.mmp"
 ''')
         staged.write_text(text)
         staged.chmod(0o755)
+        yield staged
+
+
+def _compose(device, prof):
+    from arm926 import configure
+    configure()
+    original = device._run
+    with standin_script() as staged:
         def run(cmd, *args, **kwargs):
             if cmd[0] == 'scripts/build-standins.sh':
                 cmd = [str(staged), *cmd[1:]]

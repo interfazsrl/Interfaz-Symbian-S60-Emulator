@@ -5,7 +5,7 @@ using System.Windows.Forms;
 using System.Reflection;
 [assembly: AssemblyTitle("Interfaz Symbian S60 Emulator")]
 [assembly: AssemblyProduct("Interfaz Symbian S60 Emulator")]
-[assembly: AssemblyVersion("0.1.0.0")]
+[assembly: AssemblyVersion("0.2.0.0")]
 internal static class Launcher {
     [STAThread]
     static void Main(string[] args) {

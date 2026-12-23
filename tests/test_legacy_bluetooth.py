@@ -1,0 +1,223 @@
+"""Synthetic checks of the EKA1 HCI transports. No radio or phone is needed."""
+import os
+from pathlib import Path
+import shutil
+import socket
+import subprocess
+import sys
+import tempfile
+import unittest
+from unittest.mock import patch
+
+from guest import legacy_bluetooth as bt
+from guest.camera_engine import _plan
+
+ARM = Path(__file__).resolve().parents[1] / 'vendor/qembian/src/qemu-ngage/hw/arm'
+
+
+class BluetoothTests(unittest.TestCase):
+    def test_select_transport(self):
+        with patch.dict(os.environ, {}, clear=True):
+            for name in sorted(bt.DCT4):
+                bt.attach_bluetooth(name, 9900)
+                self.assertEqual(os.environ['IFZ_LPRF_PORT'], '9900')
+            for name in sorted(bt.OMAP):
+                bt.attach_bluetooth(name, 9900)
+                self.assertNotIn('IFZ_LPRF_PORT', os.environ)
+                self.assertEqual('IFZ_OMAP_BC02' in os.environ, name == 'nokia6630')
+            for name, port in [('invalid', 2), ('ngage', 0), ('ngage', 65536), ('ngage', True)]:
+                with self.assertRaises(ValueError):
+                    bt.attach_bluetooth(name, port)
+
+    def test_isolated_lprf_build(self):
+        obj = 'libsystem_arm.a.p/hw_arm_ngage_lprf.c.o'
+        plan = f"""
+rule c_COMPILER
+ command = cc $in -o $out
+rule c_LINKER_RSP
+ command = cc @$out.rsp -o $out
+build {obj}: c_COMPILER hw/arm/ngage_lprf.c || generate
+ ARGS = -O2
+build qemu-system-arm: c_LINKER_RSP soc.o {obj} | unneeded
+ LINK_ARGS = -lm
+"""
+        source, rules = _plan(plan, 'qemu-system-arm', '.private', camera=False, bluetooth=True)
+        self.assertEqual(source, {'bluetooth': 'hw/arm/ngage_lprf.c'})
+        self.assertNotIn(obj, rules)
+        self.assertIn('soc.o .private/bluetooth.o', rules)
+        native = (ARM / 'ngage_lprf.c').read_text(encoding='utf-8')
+        text = bt.patch_lprf(native)
+        self.assertIn('ifz_send(s, pkt, len)', text)
+        self.assertIn('lprf_queue(s, ifz_rx, want + 1)', text)
+        with self.assertRaises(RuntimeError):
+            bt.patch_lprf(native.replace('s->rx_count--;', ''))
+
+    def test_isolated_omap_uart(self):
+        obj = 'libsystem.a.p/hw_char_omap_uart.c.o'
+        plan = f"""
+rule c_COMPILER
+ command = cc $in -o $out
+rule c_LINKER_RSP
+ command = cc @$out.rsp -o $out
+build {obj}: c_COMPILER hw/char/omap_uart.c || generate
+ ARGS = -O2
+build qemu-system-arm: c_LINKER_RSP soc.o {obj} | unneeded
+ LINK_ARGS = -lm
+"""
+        source, rules = _plan(plan, 'qemu-system-arm', '.private', camera=False, bc02=True)
+        self.assertEqual(source, {'uart': 'hw/char/omap_uart.c'})
+        self.assertNotIn(obj, rules)
+        self.assertIn('soc.o .private/uart.o', rules)
+        staged = bt.patch_uart('void *omap_uart_init(...) {\n    return s;\n}')
+        self.assertIn('base == 0xfffb0000', staged)
+        self.assertIn('base + 0x20', staged)
+        self.assertIn('base + 8, iir, 1', staged)
+        self.assertIn('return uart->iir;', staged)
+        self.assertIn('serial_io_ops.write(opaque, 2, value & 255, 1);', staged)
+        with self.assertRaises(RuntimeError):
+            bt.patch_uart('')
+
+    def test_uart_negotiation_and_padding(self):
+        buf = bytearray()
+        frames = []
+        raw = bytes.fromhex('06 0a 00 a1 01 00 00 4c 00 96 ff ff 07 02 55 00 01 00 fc 03 f3 21 01 00 01 03 0c 00')
+        for b in raw:
+            buf.append(b)
+            frames.extend(bt.packets(buf, True))
+        self.assertEqual(buf, b'')
+        self.assertEqual(bt.local_reply(frames[0])[:3], b'\x06\x0c\x20')
+        self.assertEqual(bt.local_reply(frames[1]), b'\x07\x02\xcc\x00')
+        rm1 = bytes.fromhex('06 08 00 a0 01 00 00 4c 00 96')
+        self.assertEqual(bt.local_reply(rm1), bytes.fromhex('06 08 20 a0 01 00 00 4c 00 96'))
+        self.assertEqual(frames[2:], [b'\x01\x00\xfc\x03\xf3\x21\x01', b'\x01\x03\x0c\x00'])
+        acl = b'\x02\x01\x20\x04\x01' + bytes(260)
+        event = b'\x04\x01\x01\x00'
+        self.assertEqual(list(bt.packets(bytearray(acl + event), False)), [acl, event])
+        with self.assertRaises(ValueError):
+            list(bt.packets(bytearray(b'\x02\x01\x20\xff\xff'), False))
+
+    def test_csr_startup(self):
+        debug = bt.local_reply(bytes.fromhex('01 00 fc 03 f3 21 01'))
+        self.assertEqual(len(debug), debug[2] + 3)
+        self.assertEqual(debug[5:9], b'\x21\x00\x01\x04')
+        req = bytes.fromhex('01 00 fc 13 c2 02 00 09 00 01 00 03 70 00 00 76 00 00 00 00 00 00 00')
+        ans = bt.local_reply(req)
+        self.assertEqual(ans, b'\x04\xff\x13\xc2\x01\x00' + req[7:])
+        self.assertIsNone(bt.local_reply(b'\x01\x03\x0c\x00'))
+
+    def test_6630_private_modem_info(self):
+        with tempfile.TemporaryDirectory() as folder:
+            src = Path(folder) / 'source'
+            src.write_bytes(b'reply 1B 02 03 echo\n')
+            dst = Path(folder) / 'isi.txt'
+            args = ['engine', '-M', 'nokia6630,isi=' + str(src) + ',ppm=phone', '-serial', 'file:log',
+                    '-serial', 'file:log2']
+            address = bytes.fromhex('01 23 45 67 89 ab')
+            bt.uart_arguments(args, 'tcp:local', dst, address)
+            self.assertEqual(args[2], 'nokia6630,isi=' + str(dst) + ',ppm=phone')
+            self.assertEqual(args[4:], ['tcp:local', '-serial', 'file:log2'])
+            self.assertEqual(src.read_bytes(), b'reply 1B 02 03 echo\n')
+            self.assertTrue(dst.read_bytes().startswith(src.read_bytes()))
+            self.assertIn(b'ab 89 67 45 23 01', dst.read_bytes())
+            n70 = ['engine', '-M', 'nokian70', '-serial', 'file:log']
+            bt.uart_arguments(n70, 'tcp:local', dst, address)
+            self.assertEqual(n70[2], 'nokian70')
+
+    def test_uart_relay(self):
+        with tempfile.TemporaryDirectory() as folder, socket.socket() as radio, patch.dict(os.environ, {'NGAGE_QEMU': 'original'}):
+            radio.bind(('127.0.0.1', 0))
+            radio.listen(1)
+            radio.settimeout(3)
+            link = bt.omap_transport(Path(folder), radio.getsockname()[1])
+            try:
+                self.assertTrue(link.path.exists())
+                with socket.create_connection(link.listener.getsockname(), timeout=3) as phone, radio.accept()[0] as ctrl:
+                    ctrl.settimeout(3)
+                    phone.sendall(b'\x07\x02\x55\x00' + b'\x01\x03\x0c\x00')
+                    self.assertEqual(phone.makefile('rb').read(4), b'\x07\x02\xcc\x00')
+                    self.assertEqual(ctrl.makefile('rb').read(4), b'\x01\x03\x0c\x00')
+                    ctrl.sendall(bytes.fromhex('04 0e 04 01 03 0c 00 04 01 01 00'))
+                    self.assertEqual(phone.makefile('rb').read(12), bytes.fromhex('04 0e 04 01 03 0c 00 00 04 01 01 00'))
+                    # The 6630 reads an extra reset event after Alive, another
+                    # after WARM_RESET and a status before its CSR revision.
+                    phone.sendall(bytes.fromhex('06 08 00 a0 01 00 00 4c 00 96 07 02 55 00 '
+                                                '01 00 fc 13 c2 02 00 09 00 00 00 02 40 00 00 00 00 00 00 00 00 00 00 00 '
+                                                '01 00 fc 03 f3 21 01 00'))
+                    reply = bytes.fromhex('06 08 20 a0 01 00 00 4c 00 96 07 02 cc 00 '
+                                          '04 0e 04 01 03 0c 00 00 04 0e 04 01 03 0c 00 00 '
+                                          '04 0f 04 00 01 00 fc 00 04 ff 0a f3 00 21 00 01 04 30 34 64 62 00')
+                    self.assertEqual(phone.makefile('rb').read(len(reply)), reply)
+            finally:
+                link.close()
+            self.assertFalse(link.path.exists())
+            self.assertEqual(os.environ['NGAGE_QEMU'], 'original')
+
+    @unittest.skipUnless(sys.platform == 'linux', 'The UART launch helper runs in Linux.')
+    def test_guest_uart_launcher(self):
+        with tempfile.TemporaryDirectory() as folder, patch.dict(os.environ, {'NGAGE_QEMU': '/usr/bin/echo'}):
+            root = Path(folder)
+            table = root / 'isi'
+            table.write_text('reply 1B 02 03 echo\n')
+            link = bt.omap_transport(root, 1, bytes.fromhex('01 23 45 67 89 ab'))
+            try:
+                serial = 'tcp:127.0.0.1:%d,nodelay=on' % link.listener.getsockname()[1]
+                result = subprocess.check_output([link.path, '-M', 'nokia6630,isi=' + str(table),
+                                                  '-serial', 'file:log', '-serial', 'file:log2'], text=True, timeout=5)
+                self.assertIn('nokia6630,isi=' + str(link.path.with_name('isi.txt')), result)
+                self.assertIn('-serial ' + serial + ' -serial file:log2', result)
+            finally:
+                link.close()
+
+    @unittest.skipUnless(sys.platform == 'linux' and shutil.which('cc'), 'Needs a Linux compiler')
+    def test_dct4_irq_and_fragmented_tcp_frames(self):
+        with tempfile.TemporaryDirectory() as folder:
+            stage = Path(folder)
+            (stage / 'qemu').mkdir()
+            (stage / 'qemu/osdep.h').write_text('#include <errno.h>\n#include <stdlib.h>\n#include <unistd.h>\n'
+                                                '#include <sys/socket.h>\n#include <netinet/in.h>\n')
+            (stage / 'qemu/main-loop.h').write_text('typedef void IOHandler(void*);\n'
+                'static void qemu_set_fd_handler(int fd, IOHandler *r, IOHandler *w, void *p) {}\n')
+            shutil.copyfile(ARM / 'ngage_lprf.h', stage / 'ngage_lprf.h')
+            staged = bt.patch_lprf((ARM / 'ngage_lprf.c').read_text(encoding='utf-8'))
+            (stage / 'lprf.c').write_text(staged + PROGRAM)
+            subprocess.run(['cc', '-I.', 'lprf.c', '-o', 'check'], cwd=stage, check=True)
+            subprocess.run([stage / 'check'], cwd=stage, check=True, timeout=5)
+
+
+PROGRAM = r"""
+#include <assert.h>
+int main(void)
+{
+    NgageLprf s = {0};
+    int fd[2];
+    unsetenv("IFZ_LPRF_PORT");
+    ngage_lprf_init(&s);
+    assert(!socketpair(AF_UNIX, SOCK_STREAM | SOCK_NONBLOCK, 0, fd));
+    ifz_fd = fd[0];
+    const uint8_t cmd[] = {1,0,3,12,0};
+    uint8_t received[8];
+    ngage_lprf_hci(&s,cmd,sizeof(cmd));
+    assert(read(fd[1],received,sizeof(received)) == 4);
+    assert(!memcmp(received,"\x01\x03\x0c\x00",4));
+    const uint8_t event[] = {4,14,4,1,3,12,0,2,1,32,1,0,99};
+    assert(write(fd[1],event,2)==2);
+    ifz_read(&s);
+    assert(!s.rx_count);
+    assert(write(fd[1],event+2,sizeof(event)-2)==sizeof(event)-2);
+    ifz_read(&s);
+    assert(s.rx_count==2 && ngage_lprf_deliver(&s));
+    assert(ngage_lprf_read(&s, LPRF_REG_IRQ)&LPRF_IRQ_RX);
+    assert(ngage_lprf_read(&s, LPRF_REG_RXLEN)==8);
+    assert(ngage_lprf_read(&s, LPRF_REG_DATA)==0x0400);
+    assert(ngage_lprf_read(&s, LPRF_REG_DATA)==0x0e04);
+    assert(ngage_lprf_read(&s, LPRF_REG_DATA)==0x0103);
+    assert(ngage_lprf_read(&s, LPRF_REG_DATA)==0x0c00);
+    assert(s.rx_count==1 && ngage_lprf_deliver(&s));
+    assert(ngage_lprf_read(&s, LPRF_REG_RXLEN)==7);
+    assert(ngage_lprf_read(&s, LPRF_REG_DATA)==0x0200);
+    close(fd[1]);
+    ifz_read(&s);
+    assert(ifz_fd==-1);
+    return 0;
+}
+"""

@@ -1,0 +1,11 @@
+EXPORTS
+    IFZBtClose @ 1 NONAME
+    IFZBtCancel @ 2 NONAME
+    IFZBtOpen @ 3 NONAME
+    IFZBtControl @ 4 NONAME
+    IFZBtControlOne @ 5 NONAME
+    IFZBtControlTwo @ 6 NONAME
+    IFZBtRequest @ 7 NONAME
+    IFZBtRequestTwo @ 8 NONAME
+    IFZBtLoadLogical @ 9 NONAME
+    IFZBtLoadPhysical @ 10 NONAME

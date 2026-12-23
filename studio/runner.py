@@ -1,5 +1,5 @@
 from pathlib import Path
-import stat,queue,struct,time,shlex,json,zlib,logging
+import stat,queue,struct,time,shlex,json,zlib,logging,re
 import paramiko
 from PySide6.QtCore import Signal,QThread
 from PySide6.QtGui import QImage
@@ -15,27 +15,63 @@ from concurrent.futures import ThreadPoolExecutor
 from base64 import b64encode
 from PySide6.QtCore import QBuffer, QIODevice, Qt
 
-CAMERA_MODELS = frozenset(('nokia3650','nokia7650','nokia6600','nokia6630','nokian70','nokia-n93-rm55'))
+from guest.rom_camera93 import CAMERA_BOARDS
+from .audio import PhoneAudio
+
+CAMERA_MODELS = frozenset(('nokia3650','nokia7650','nokia6600','nokia6630','nokian70')) | CAMERA_BOARDS
 
 def _sensor_jpeg(image):
     """Center crop to the 4:3 sensor. Run outside the GUI thread."""
     scaled = image.scaled(640, 480, Qt.KeepAspectRatioByExpanding, Qt.SmoothTransformation)
     frame = scaled.copy((scaled.width()-640)//2, (scaled.height()-480)//2, 640, 480)
-    buffer = QBuffer()
-    buffer.open(QIODevice.WriteOnly)
-    if not frame.save(buffer, 'JPEG', 86):
-        return ''
-    return b64encode(buffer.data()).decode('ascii')
+    # Sensor memory is shared with the native still-image capture buffer.
+    for quality in (86, 74, 60):
+        buffer = QBuffer()
+        buffer.open(QIODevice.WriteOnly)
+        if frame.save(buffer, 'JPEG', quality) and buffer.size() <= 256 * 1024:
+            return b64encode(buffer.data()).decode('ascii')
+    return ''
 
-def connect():
+_startup_lock = threading.Lock()
+_warmup = None
+
+
+def warm_engine(phones):
+    """Hide cold appliance startup behind the phone picker on installed systems."""
+    global _warmup
+    if not machine.ready() or not any(p.engine and p.state.is_file() for p in phones):
+        return False
+
+    def prepare():
+        try:
+            with connect():
+                pass
+        except Exception:
+            # A user action can retry and show the actual engine error.
+            logging.exception('Background engine startup')
+
+    _warmup = threading.Thread(target=prepare, name='Engine startup')
+    _warmup.start()
+    return True
+
+
+def connect(cancelled=None):
+    if _warmup and _warmup is not threading.current_thread():
+        while _warmup.is_alive():
+            if cancelled and cancelled():
+                raise InterruptedError()
+            _warmup.join(.1)
     # Most requests are folder changes on an already running device. Open
     # one authenticated connection instead of probing the SSH banner twice.
     try:
         return machine.connect()
     except (socket.error,EOFError,paramiko.SSHException):
-        machine.up()
+        with _startup_lock:
+            machine.up()
     last=None
     for _ in range(22):
+        if cancelled and cancelled():
+            raise InterruptedError()
         try:
             return machine.connect()
         except (socket.error,EOFError,paramiko.SSHException) as exc:
@@ -56,6 +92,12 @@ def publish_helper(sftp,source,remote):
         raise
 
 def poweroff():
+    if _warmup and _warmup.is_alive():
+        def after_start():
+            _warmup.join()
+            poweroff()
+        threading.Thread(target=after_start, name='Engine shutdown').start()
+        return
     try:
         with machine.connect() as c:
             _,out,_=c.exec_command('sudo /usr/bin/systemctl poweroff',timeout=6)
@@ -63,7 +105,13 @@ def poweroff():
     except Exception:logging.exception('Shutdown')
 
 class Runner(QThread):
+    activity=Signal(str,str)
+    bt_state=Signal(int)
+    bt_file=Signal(str,bytes)
+    bt_message=Signal(str)
     camera_ready=Signal(bool)
+    camera_receipt=Signal()
+    viewfinder=Signal()
     frame=Signal(QImage)
     message=Signal(str)
     failed=Signal(str)
@@ -81,6 +129,14 @@ class Runner(QThread):
         self.wake=threading.Event()
         self.stopping=False
         self.camera_available=False
+        self.audio=PhoneAudio(self) if action=='run' else None
+        self.online=False
+        self.operator=None
+        self.bluetooth=False
+        self.bt_scan=0
+        self._inquiry_lock=threading.Lock()
+        self._inquiry_token=None
+        self.gateway=None
         self._camera_lock=threading.Lock()
         self._sensor=None
         self.available=False
@@ -127,7 +183,56 @@ class Runner(QThread):
                 except OSError:pass
                 raise
         return name
-    def read_notifications(self,data):
+    def bt_exchange(self,ssh,upload=None,download=None):
+        root='engine/build/studio-bt/'+self.instance+'-files/'
+        try:
+            with ssh.open_sftp() as s:
+                s.get_channel().settimeout(30)
+                if upload:
+                    token='tx-'+secrets.token_hex(12)
+                    path=Path(upload)
+                    if not path.is_file() or path.stat().st_size>16*1024*1024:
+                        raise ValueError('Choose a file up to 16 MB.')
+                    s.put(str(path),root+token)
+                    if not self.stopping:self.send('bt-send',token,path.name)
+                else:
+                    token,name,size=download
+                    with s.open(root+token,'rb') as src:
+                        data=src.read(size+1)
+                    s.remove(root+token)
+                    if len(data)!=size:raise ValueError('Incomplete Bluetooth file.')
+                    if not self.stopping:self.bt_file.emit(name,data)
+        except (ValueError,OSError,EOFError,paramiko.SSHException) as exc:
+            if not self.stopping:self.bt_message.emit('Bluetooth transfer failed. '+str(exc))
+    def bt_inquiry(self,token):
+        # A cancelled search can be restarted before Windows finishes. Reply
+        # to the newest request only, without blocking video, sound or input.
+        with self._inquiry_lock:
+            busy=self._inquiry_token is not None
+            self._inquiry_token=token
+        if not busy:
+            threading.Thread(target=self._discover,daemon=True).start()
+
+    def _discover(self):
+        from .bt_windows import discover_devices,BluetoothUnavailableError
+        rows=[]
+        try:
+            rows=[[address,name,cod,paired] for name,address,cod,paired in discover_devices()[:32]]
+            reason='ok'
+        except BluetoothUnavailableError:
+            reason='unavailable'
+        except TimeoutError:
+            reason='timeout'
+        except Exception:
+            reason='error'
+        with self._inquiry_lock:
+            token,self._inquiry_token=self._inquiry_token,None
+        if self.bluetooth and not self.stopping:
+            self.send('bt-results',token,rows,reason)
+            if reason=='ok':
+                self.activity.emit('Bluetooth',f'Host scan completed ({len(rows)} device{"s" if len(rows)!=1 else ""})')
+
+    def read_notifications(self,data,ssh=None):
         lines=(self.diagnostic+data).split(b'\n')
         self.diagnostic=lines.pop()[-8192:]
         for line in lines:
@@ -146,9 +251,32 @@ class Runner(QThread):
                 self.install_ready.emit(self.available)
             if event=='camera' and self.model.engine in CAMERA_MODELS:
                 self.camera_available=value is True and not self.stopping
+                self.activity.emit('Camera','Phone camera ready' if self.camera_available else 'Phone camera offline')
                 self.camera_ready.emit(self.camera_available)
+            if event=='sensor' and self.camera_available and value is True:
+                self.camera_receipt.emit()
+            if event=='viewfinder' and self.camera_available and value is True:
+                self.viewfinder.emit()
+            if (event=='network' and self.online and ssh is not None and not self.gateway
+                    and type(value) is int and 32768 <= value <= 65535):
+                from .internet import Internet
+                self.gateway=Internet(ssh,value,lambda message:self.activity.emit('Network',message),
+                                      wap=self.model.edition=='S60 1st')
             if event=='message':self.message.emit(str(value))
             if event=='error':self.install_error.emit(str(value))
+            if self.bluetooth:
+                if event=='bt-inquiry' and type(value) is int and 0<value<1<<63:
+                    self.activity.emit('Bluetooth','Device search started')
+                    self.bt_inquiry(value)
+                if event=='bt-state' and type(value) is int and value in range(4):
+                    self.bt_scan=value
+                    self.bt_state.emit(value)
+                if event=='bt-message':self.bt_message.emit(str(value))
+                if (event=='bt-file' and isinstance(value,list) and len(value)==3 and
+                        isinstance(value[0],str) and re.fullmatch('rx-[a-f0-9]{24}',value[0]) and
+                        isinstance(value[1],str) and len(value[1])<=240 and
+                        type(value[2]) is int and 0<=value[2]<=16*1024*1024):
+                    self.send('bt-receive',value)
     def send(self,*v):
         self.pending.put(v)
         self.wake.set()
@@ -159,15 +287,35 @@ class Runner(QThread):
         with ssh.open_sftp() as s:
             publish_helper(s,ROOT/'bridge.py','engine/studio-bridge.py')
             publish_helper(s,ROOT/'studio_nand.py','engine/studio_nand.py')
+            if self.action=='run':
+                publish_helper(s,ROOT/'guest/studio_audio.py','engine/studio_audio.py')
+                if self.bluetooth:
+                    radio=('legacy_bluetooth' if self.model.legacy else
+                           'bluetooth_808' if self.model.board_code=='RM-807' else 'bluetooth_eka2')
+                    for helper in ('studio_bluetooth.py','bt_object_push.py',radio+'.py'):
+                        publish_helper(s,ROOT/'guest'/helper,'engine/'+helper)
+                if self.model.legacy and self.model.engine not in ('nokia6630','nokian70'):
+                    publish_helper(s,ROOT/'guest/legacy_sound.py','engine/legacy_sound.py')
+                if self.online and self.model.legacy:
+                    publish_helper(s,ROOT/'guest/legacy_network.py','engine/legacy_network.py')
+                if not self.model.legacy and (self.online or self.model.board_code=='RM-38'):
+                    publish_helper(s,ROOT/'guest/access_point.py','engine/access_point.py')
+                    if self.model.board_code=='RM-38':
+                        publish_helper(s,ROOT/'guest/build3250.py','engine/build3250.py')
+                        lcd='nokia-3250-rm38/lcd3250.cpp'
+                        publish_helper(s,ROOT/'guest'/lcd,'engine/models/'+lcd)
             if self.action=='build':
                 publish_helper(s,ROOT/'studio_product.py','engine/studio_product.py')
             if self.action=='run' and not self.model.legacy:
+                publish_helper(s,ROOT/'guest/studio_net.py','engine/studio_net.py')
+                publish_helper(s,ROOT/'guest/modern_operator.py','engine/modern_operator.py')
                 publish_helper(s,ROOT/'studio_touch.py','engine/studio_touch.py')
                 if self.model.board_code=='RM-530':
                     publish_helper(s,ROOT/'guest/keyboard_e72.py','engine/keyboard_e72.py')
                 if self.model.board_code=='RM-55':
-                    for helper in ('hinge93.py','rom_camera93.py','camera93_sensor.py'):
-                        publish_helper(s,ROOT/'guest'/helper,'engine/'+helper)
+                    publish_helper(s,ROOT/'guest/hinge93.py','engine/hinge93.py')
+                for helper in ('rom_camera93.py','camera93_sensor.py'):
+                    publish_helper(s,ROOT/'guest'/helper,'engine/'+helper)
             if self.action!='build':
                 helper='studio_card.py' if self.model.legacy else 'studio_storage.py'
                 publish_helper(s,ROOT/helper,'engine/'+helper)
@@ -175,7 +323,7 @@ class Runner(QThread):
                 publish_helper(s,ROOT/'guest/arm926.py','engine/arm926.py')
             if self.model.legacy and self.action in ('build','run'):
                 publish_helper(s,ROOT/'studio_variants_legacy.py','engine/studio_variants_legacy.py')
-                if self.action=='run' and self.model.engine in CAMERA_MODELS:
+                if self.action=='run':
                     for helper in ('camera_engine.py','camera_frame.h'):
                         publish_helper(s,ROOT/'guest'/helper,'engine/'+helper)
             elif self.action=='build' and self.model.board_code in ('RM-38','RM-55'):
@@ -199,14 +347,26 @@ class Runner(QThread):
                 publish_helper(s,ROOT/'studio_modern.py','engine/studio_modern.py')
                 if self.model.board_code=='RM-807':
                     publish_helper(s,ROOT/'guest/build_khr.sh','engine/studio-khr.sh')
-            if self.action=='run' and (not self.model.legacy or self.model.engine=='nokian70'):
+            omap=self.model.engine=='nokian70' or (self.online and self.model.engine=='nokia6630')
+            if self.action=='run' and (not self.model.legacy or omap):
                 try:s.mkdir('engine/studio-guest')
                 except OSError:
                     if not stat.S_ISDIR(s.stat('engine/studio-guest').st_mode):raise
-                if self.model.engine=='nokian70':
-                    s.put(str(ROOT/'guest/build_n70.py'),'engine/studio-guest/build_n70.py')
+                if omap:
+                    publish_helper(s,ROOT/'guest/build_n70.py','engine/studio-guest/build_n70.py')
                 else:
+                    if self.bluetooth:
+                        helpers=(('bluetooth_808_build.sh',) if self.model.board_code=='RM-807' else
+                                 ('bluetooth_eka2.sh','bluetooth_eka2.def','bluetooth_eka2.cpp'))
+                        for item in helpers:
+                            publish_helper(s,ROOT/'guest'/item,'engine/studio-guest/'+item)
+                    if self.online:
+                        publish_helper(s,ROOT/'guest/build_ap.sh','engine/studio-guest/build_ap.sh')
+                        publish_helper(s,ROOT/'guest/access_point.cpp','engine/studio-guest/access_point.cpp')
                     if self.model.board_code=='RM-55':
+                        for item in ('video93.def','video93.h','video93_clip.h'):
+                            publish_helper(s,ROOT/'guest'/item,'engine/studio-guest/'+item)
+                    if self.model.engine in CAMERA_BOARDS:
                         for helper in ('build_camera93.sh','camera93.def','camera93.cpp','camera93_base.h','camera93_sensor.h'):
                             publish_helper(s,ROOT/'guest'/helper,'engine/studio-guest/'+helper)
                     for helper in ('icon_color.py','icon_pixmap.py','icon_raster.py'):
@@ -234,6 +394,9 @@ class Runner(QThread):
             try:self.stream(ssh,pool)
             finally:
                 self.stopping=True
+                if self.gateway:
+                    self.gateway.close()
+                    self.gateway=None
                 self.available=False
                 self.camera_available=False
                 self._sensor=None
@@ -256,6 +419,11 @@ class Runner(QThread):
         channel=ssh.get_transport().open_session()
         args=['python3','-u','studio-bridge.py',action,self.engine,self.instance]
         if action!='build':args.extend(map(str,(self.memory,*self.storage)))
+        if action=='run' and self.online:
+            args.append('--internet')
+            if self.operator:
+                args[:0]=['env','IFZ_OPERATOR='+self.operator]
+        if action=='run' and self.bluetooth and model.engine:args.append('--bluetooth')
         if action=='build':
             files={role:name for (role,_),(_,name) in zip(roles(model),self.pairs)}
             args.append(json.dumps(files,separators=(',',':')))
@@ -276,15 +444,24 @@ class Runner(QThread):
                     transfer=None
                 while not self.pending.empty():
                     item=self.pending.get()
+                    if item[0] in ('bt-receive','bt-upload'):
+                        if self.bluetooth and not self.stopping:
+                            key='download' if item[0]=='bt-receive' else 'upload'
+                            pool.submit(self.bt_exchange,ssh,**{key:item[1]})
+                        continue
                     if item[0]=='stage':
                         if not self.stopping:transfer=pool.submit(self.stage,ssh,item[1])
                         continue
                     channel.sendall((json.dumps(item)+'\n').encode())
-                    if item[0]=='quit':ending=time.monotonic()+35
+                    if item[0]=='quit':
+                        ending=time.monotonic()+35
+                        if self.gateway:
+                            self.gateway.close()
+                            self.gateway=None
                 if self.camera_available:self._camera_update(channel)
             if channel.recv_stderr_ready():
                 data=channel.recv_stderr(32768)
-                if action=='run':self.read_notifications(data)
+                if action=='run':self.read_notifications(data,ssh)
                 diag=(diag+data)[-16384:]
             if channel.recv_ready():
                 b=channel.recv(131072)
@@ -293,6 +470,12 @@ class Runner(QThread):
                     latest=None
                     while len(buf)>=8:
                         w,h,n=struct.unpack_from('!HHI',buf)
+                        if w==h==0:
+                            if not 0<n<=32768 or n%4:raise RuntimeError('Invalid audio packet.')
+                            if len(buf)<8+n:break
+                            self.audio.submit(bytes(buf[8:n+8]))
+                            del buf[:8+n]
+                            continue
                         if not (0<w<=2048 and 0<h<=2048 and n<=18_000_000):raise RuntimeError('Invalid frame.')
                         if len(buf)<n+8:break
                         latest=w,h,buf[8:n+8];del buf[:n+8]

@@ -94,6 +94,27 @@ class MemoryTest(TestCase):
         runner.stream(ssh, None)
         channel.exec_command.assert_called_once()
 
+    def test_operator_sent_as_one_value_only_when_online(self):
+        import shlex
+        for online in (False, True):
+            runner = Runner(N95)
+            runner.online = online
+            runner.operator = "D'Art & Co"
+            runner.upload = Mock()
+            ssh = Mock()
+            channel = ssh.get_transport.return_value.open_session.return_value
+            channel.recv_ready.return_value = channel.recv_stderr_ready.return_value = False
+            channel.exit_status_ready.return_value = True
+            channel.recv_exit_status.return_value = 0
+            def end(command):
+                args = shlex.split(command)
+                self.assertEqual('IFZ_OPERATOR=' + runner.operator in args, online)
+                self.assertEqual('--internet' in args, online)
+                runner.stopping = True
+            channel.exec_command.side_effect = end
+            runner.stream(ssh, None)
+            channel.exec_command.assert_called_once()
+
     def test_engine_uses_saved_allocation_and_has_default(self):
         (self.temp / 'work.qcow2').touch()
         self.enterContext(patch.object(machine, 'VM', self.temp))

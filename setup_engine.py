@@ -34,7 +34,7 @@ SCRIPTS = ('bootstrap.sh', 'legacy_container.py', 'install_sdk.py')
 
 
 def install_qemu():
-    print('Downloading QEMU for Windows x64 (190 MiB)...')
+    print('Downloading QEMU (190 MiB)...')
     with tempfile.TemporaryDirectory(prefix='Interfaz-') as folder:
         installer = Path(folder) / 'qemu-setup.exe'
         with urllib.request.urlopen(QEMU_URL, timeout=120) as src, installer.open('wb') as out:
@@ -42,7 +42,7 @@ def install_qemu():
         with installer.open('rb') as src:
             if hashlib.file_digest(src, 'sha256').hexdigest() != QEMU_HASH:
                 raise RuntimeError('QEMU checksum mismatch. The installer was not run.')
-        print('Installing QEMU. Approve the Windows prompt to continue.')
+        print('Installing QEMU. Approve the installation prompt to continue.')
         # Only the verified Windows installer needs elevation. Keep the emulator
         # and the appliance build in the current user's session.
         shell = Path(os.environ['SystemRoot']) / 'System32/WindowsPowerShell/v1.0/powershell.exe'

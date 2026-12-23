@@ -1,4 +1,4 @@
-"""Synthetic N93 combined ROFS partitions, with no imported firmware or live instance."""
+"""Synthetic camera ROM layouts, with no imported firmware or live instance."""
 from contextlib import chdir
 from pathlib import Path
 import struct
@@ -7,7 +7,7 @@ from tempfile import TemporaryDirectory
 from unittest import TestCase
 from unittest.mock import Mock, patch
 
-from guest.rom_camera93 import build_provider, camera_rom
+from guest.rom_camera93 import _client, _overlay, _xip, build_provider, camera_rom
 
 
 TOOLS = Path(__file__).resolve().parents[1] / 'vendor/qembian/tools'
@@ -66,6 +66,20 @@ class CameraProviderTests(TestCase):
         for item in ('build_camera93.sh', 'camera93.def', 'camera93.cpp', 'camera93_sensor.h', 'camera93_base.h'):
             (self.sources / item).write_text(item)
 
+    def test_n93_recorder_is_scoped_and_invalidates_the_private_provider(self):
+        self.archive.parent.mkdir(parents=True)
+        self.archive.write_bytes(b'pdklibs')
+        run = Mock()
+        for item in ('video93.def', 'video93.h', 'video93_clip.h'):
+            (self.sources / item).write_text(item)
+        dll = build_provider(self.fp1, run, MODEL)
+        run.assert_called_once_with('bash', self.sources / 'build_camera93.sh', dll.parent, self.pdk, 'rm55')
+        regular = build_provider(self.fp1, run)
+        self.assertNotEqual(dll, regular)
+        (self.sources / 'video93_clip.h').write_bytes(b'changed')
+        self.assertNotEqual(build_provider(self.fp1, run, MODEL), dll)
+        self.assertEqual(build_provider(self.fp1, run), regular)
+
     def test_pdk_without_sdk_and_cache_invalidation(self):
         self.archive.parent.mkdir(parents=True)
         self.archive.write_bytes(b'pdklibs')
@@ -89,6 +103,15 @@ class CameraProviderTests(TestCase):
         dll = build_provider(self.fp1, run)
         run.assert_called_once_with('bash', self.sources / 'build_camera93.sh', dll.parent, self.fp1)
 
+    def test_belle_surface_provider_cached_separately(self):
+        self.archive.parent.mkdir(parents=True)
+        self.archive.write_bytes(b'pdklibs')
+        run = Mock()
+        regular = build_provider(self.fp1, run, 'nokia-5800-rm356')
+        belle = build_provider(self.fp1, run, 'nokia-808-rm807@variant')
+        self.assertNotEqual(regular, belle)
+        run.assert_called_with('bash', self.sources / 'build_camera93.sh', belle.parent, self.pdk, 'gce')
+
 
 class CameraRomTests(TestCase):
     def setUp(self):
@@ -110,6 +133,35 @@ class CameraRomTests(TestCase):
 
     def generate(self):
         return Path(camera_rom('phone', MODEL, self.provider, self.kernel))
+
+    def test_recorder_is_bound_only_to_the_known_n93_camera_client(self):
+        ordinals = (35,36,37,38,40,44,45,49,50,51,52,53,54,58,79,80,84,91)
+        raw = image(0x101f8569) + bytes(256)
+        struct.pack_into('<I',raw,0x54,2)
+        struct.pack_into('<I',raw,0x6c,240)
+        struct.pack_into('<19I',raw,156,3,*ordinals)
+        struct.pack_into('<6I',raw,240,200,112,1,0,148,18)
+        struct.pack_into('<18I',raw,264,*range(4,76,4))
+        raw[352:381] = b'ecam{000a0000}[101fb4c3].dll\0'
+        name = b'mediaclientvideo{000a0000}[101f4569].dll\0'
+        raw[388:388+len(name)] = name
+        self.assertIn(name, _client(raw,32))
+        converted = _client(raw,32,video=True)
+        self.assertNotIn(name, converted)
+        self.assertEqual(struct.unpack_from('<18I',converted,160),tuple(range(15,33)))
+        struct.pack_into('<I',raw,160,1)
+        self.assertIn(name,_client(raw,32,video=True))
+
+    def test_rofs_mojave_selects_rear_lens_factory_only(self):
+        provider = bytearray(self.provider.read_bytes())
+        with self.assertRaisesRegex(ValueError, 'ordinal'):
+            _overlay(self.fs.read_bytes(), provider, mojave=True)
+        struct.pack_into('<I', provider, 0x5c, 14)
+        for enabled, factory in ((False, 3), (True, 14)):
+            _, data = _overlay(self.fs.read_bytes(), provider, mojave=enabled)
+            data[4:48] = data[4100:4144]
+            _, offset = self.rofs.lookup(data, 'sys/bin/caeengine.dll')
+            self.assertEqual(struct.unpack_from('<II', data, offset + 156), (2, factory))
 
     def test_isolated_image_and_cache(self):
         original = self.fs.read_bytes()
@@ -142,4 +194,70 @@ class CameraRomTests(TestCase):
         with self.assertRaisesRegex(ValueError, 'ECAM import'):
             self.generate()
         self.assertFalse((self.kernel.parent / 'instance').exists())
-        self.assertIsNone(camera_rom('phone', 'nokia-n95-rm159'))
+        self.assertIsNone(camera_rom('phone', 'unknown-board'))
+
+
+class CameraXipTests(TestCase):
+    def setUp(self):
+        self.kernel = bytearray(4096)
+        self.base = 0x80000000
+        self.code = 0x10000
+        self.provider = bytearray(256)
+        self.rom = Mock(base=self.base, size=len(self.kernel), comptype=0)
+        self.rom.u32.side_effect = lambda addr: struct.unpack_from('<I', self.kernel, addr-self.base)[0]
+        self.modules = {
+            'ecam.dll': dict(uid3=0x101fb4c3, expdir=self.base+400, expcount=9),
+            'caeengine.dll': dict(uid3=0x101f8569, code=self.base+1024, codesize=256),
+            'rrsensorapi.dll': dict(uid3=0x10273022, expdir=self.base+512, expcount=4),
+            'cammojave.exe': dict(uid3=0x101ffa86, code=self.base+1536, codesize=256),
+        }
+        self.rom.walk.side_effect = lambda: (dict(path='Sys/Bin/'+key, addr=key) for key in self.modules)
+        self.rom.image.side_effect = self.modules.__getitem__
+        loader = Mock()
+        loader.parse_bytes.return_value = (dict(codeoff=64, codesize=192, codebase=self.code,
+            expdircount=14, expdiroff=64, uid3=0x101fb4c3, datasize=0, bss=0, dllrefcount=0,
+            importoff=0, codereloff=0), self.provider)
+        loader.relocs.return_value = [(8, 0x1000)]
+        self.enterContext(patch.dict(sys.modules, romimg=Mock(Rom=Mock(return_value=self.rom)), e32load=loader))
+        for i in range(14):
+            struct.pack_into('<I', self.provider, 64+i*4, self.code+80+i*4)
+        for library, first, ordinals in (('ecam.dll', 1024, (2, 3)), ('rrsensorapi.dll', 1536, (1, 2, 3, 4))):
+            for i, ordinal in enumerate(ordinals):
+                entry = self.modules[library]['expdir']-self.base+(ordinal-1)*4
+                address = self.base+2800+entry
+                struct.pack_into('<I', self.kernel, entry, address)
+                struct.pack_into('<II', self.kernel, first+i*8, 0xe51ff004, address)
+
+    def test_only_the_two_native_clients_are_rebound(self):
+        before = bytes(self.kernel)
+        result = _xip(self.kernel, self.provider)
+        self.assertEqual(self.kernel, before)
+        self.assertEqual(len(result), 8192)
+        self.assertEqual(result[400:540], before[400:540])
+        for start, exports in ((1024, (2, 14)), (1536, (10, 11, 12, 13))):
+            for i, ordinal in enumerate(exports):
+                expected = self.base+4096+80+4*(ordinal-1)
+                self.assertEqual(struct.unpack_from('<II', result, start+i*8), (0xe51ff004, expected))
+        self.assertEqual(struct.unpack_from('<I', result, 4096+8)[0], self.base+4096+88)
+
+    def test_missing_sensor_and_ambiguous_import_are_rejected(self):
+        del self.modules['rrsensorapi.dll']
+        with self.assertRaisesRegex(ValueError, 'sensor'):
+            _xip(self.kernel, self.provider)
+        del self.modules['cammojave.exe']
+        self.kernel[1056:1064] = self.kernel[1024:1032]
+        with self.assertRaisesRegex(ValueError, 'import layout'):
+            _xip(self.kernel, self.provider)
+
+    def test_modern_factory_handles_duplicate_and_legacy_lenses(self):
+        del self.modules['cammojave.exe']
+        self.modules['ecam.dll']['expcount'] = 25
+        struct.pack_into('<I', self.kernel, 464, self.base+2800)
+        struct.pack_into('<II', self.kernel, 1040, 0xe51ff004, self.base+2800)
+        original = bytes(self.kernel)
+        result = _xip(self.kernel, self.provider, modern=True)
+        for ordinal, index in ((2, 2), (3, 3), (15, 8), (17, 9)):
+            expected = self.base+4096+80+4*(index-1)
+            self.assertEqual(struct.unpack_from('<I', result, 400+4*(ordinal-1))[0], expected)
+        self.assertEqual(self.kernel, original)
+        self.assertEqual(result[416:456], original[416:456])

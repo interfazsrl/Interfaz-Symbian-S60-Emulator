@@ -1,13 +1,13 @@
-# Engine setup on Windows
+# Engine setup
 
 **Run Setup Engine.cmd before opening the emulator for the first time.**
 
-1. Extract the entire Windows x64 release to a writable folder on a local drive with at least 40 GiB free. Leave additional space for phone data. Python and the desktop libraries are included.
-2. Double-click **Setup Engine.cmd**. Setup reuses an existing QEMU installation. If QEMU is missing, it downloads [QEMU for Windows x64](https://qemu.weilnetz.de/w64/), verifies the installer and starts it. Approve the Windows installation prompt for QEMU.
-3. Stay online and leave the window open until the build finishes. This can take a while. The build downloads several gigabytes and uses four virtual CPUs and 5 GiB of RAM. Windows Hypervisor Platform is optional and can speed up the build.
+1. Extract the entire x64 release to a writable folder on a local drive with at least 40 GiB free. Leave additional space for phone data. Python and the desktop libraries are included.
+2. Double-click **Setup Engine.cmd**. Setup reuses an existing QEMU installation. If QEMU is missing, it downloads [QEMU for the host](https://qemu.weilnetz.de/w64/), verifies the installer and starts it. Approve the QEMU installation prompt.
+3. Stay online and leave the window open until the build finishes. This can take a while. The build downloads several gigabytes and uses four virtual CPUs and 5 GiB of RAM. Optional WHPX acceleration can speed up the build.
 4. Open **Interfaz Symbian S60 Emulator**. Select a phone, choose **Import ROM** and supply the matching extracted firmware files used by Nokia Phoenix. The release includes no phone ROMs.
 
-The installer builds [Qembian](https://github.com/emgfc/qembian/tree/debcf0e8758983bef07d370a21ce4217b33b131b) inside a new Debian 13 virtual machine. Only this initial build needs Internet access. The engine disk grows as needed up to 64 GiB. Normal sessions run offline and communicate with the app over the local loopback port 29135.
+The installer builds [Qembian](https://github.com/emgfc/qembian/tree/debcf0e8758983bef07d370a21ce4217b33b131b) inside a new Debian 13 virtual machine. The engine disk grows as needed up to 64 GiB. After setup the engine communicates with the app over local loopback port 29135. Phones start offline by default.
 
 Keep `.local` private. It contains installation-specific keys, the virtual machine and your phone data. Keep a backup before moving or replacing your installation. Running setup again leaves an installed engine in place.
 
@@ -21,19 +21,65 @@ For N95 8GB animated icons and live package installation, use your own S60 3rd E
 
 The installer copies the headers and ARM import libraries into the offline engine and checks them by building the device helper. It leaves an existing SDK intact.
 
-## PC camera
+## Internet in Symbian
 
-1. Start a 3650, 7650, 6600, 6630, N70 or N93. Open **PC camera** from the emulator menu.
-2. Select your built-in or USB camera and click **Start preview**. Click **Use camera in Symbian** to share it with the running phone.
-3. Keep the preview open and launch **Camera** on the phone. You can move the preview window and continue to click the phone.
-4. Click **Stop sharing** to disconnect the phone. **Stop preview** or closing the window also turns off the PC camera.
+1. Stop the phone. Open the emulator menu and enable **Internet (virtual SIM)**. This preference applies to all supported profiles.
+2. Start the phone. If it shows **Offline**, briefly press **F4**, choose **General** and confirm the network prompt.
+3. On S60 3rd Edition and later, wait for setup to finish. Select **Interfaz Internet** when an app asks for an access point. If an app was already showing an empty list, reopen it.
+4. On older phones, open **Settings > Connection > Access points**. Create a GPRS or packet data connection named **Interfaz Internet**. Enter `internet` as the access point name, choose **Normal** authentication and leave the username and password blank. On the N70 and 6630, you can also hold **0** on the home screen for three seconds and accept the setup prompt.
+   - On the 3650, 7650, N-Gage and N-Gage QD, set **Gateway IP address** to `10.0.2.2` and **Homepage** to `http://example.com/` before saving. Open **Services** and choose the connection.
+   - The built-in WAP gateway on these four phones supports simple HTTP requests. It displays up to 1 KiB of page text or a small binary WML page. It does not handle HTTPS, forms, scripts or images. Other apps can use their own TCP/IP connections.
+5. Try `http://example.com/` in a browser on the phone. Site compatibility depends on the app, its certificates and its TLS support. To disconnect, stop the phone and turn off **Internet (virtual SIM)**.
 
-On the N93, use **Landscape** for the horizontal viewfinder and press the center key for a still photo. The emulator builds a camera adapter locally and uses a separate boot image. Your imported files stay unchanged. Video recording and audio playback are unavailable.
+With the phone stopped, choose **Operator** to change the virtual SIM name across profiles. The default is **Interfaz NET**.
+
+The virtual SIM routes mobile data through the PC. It does not require a physical SIM or Wi-Fi credentials. The connection is limited to public IPv4 destinations and virtual DNS. Phone apps may use it in the background. The access point stays in the phone settings when you turn the SIM off.
+
+## Bluetooth
+
+1. With the phone stopped, enable **Bluetooth** in the emulator menu. This option is separate for each profile and starts off.
+2. Start the phone and switch on Bluetooth in Symbian. Give the phone a name. For incoming connections from another phone, set visibility to **Shown to all**.
+3. Use **Send > Via Bluetooth** in Symbian and choose **Interfaz PC**. In **Bluetooth files**, select a received file and choose **Save as**. Unsaved files are kept in the current window until you discard them or exit.
+4. To send a PC file to the phone, use **Bluetooth files > Send to phone**. Accept the request on the phone and check **Messaging > Inbox** or **E:\Received files** on the 808. The limit is 16 MB per file. If Object Push is unavailable, wait for the phone to finish starting its Bluetooth services and try again. The virtual PC can send to a hidden phone.
+5. To connect two virtual phones, open **Bluetooth files > Open another virtual phone**. Choose a different imported profile and enable its Bluetooth controller. Once both phones have Bluetooth switched on, select the receiving phone in the sender's device search.
+
+### Find nearby devices
+
+Turn on Bluetooth on the host and make the other device discoverable. Start a new device search in Symbian. Each search asks the host for nearby Bluetooth Classic devices. The list includes devices seen during the search, connected Classic devices, **Interfaz PC** and visible virtual phones. Devices that use only Bluetooth Low Energy do not appear. If the search finds only virtual devices, check **Bluetooth files > Host Bluetooth settings**, put the physical device in pairing mode and search again.
+
+The local controller supports unpaired data connections between virtual phones. File transfers use Object Push. Support varies by model and firmware. The phone cannot pair directly with a physical device or stream audio to a headset.
+
+Bluetooth is available for testing on all 16 built-in profiles. Local file transfers have been verified on the 6600, 6630, N95 8GB and 808 PureView. Multiplayer compatibility depends on the game and has not been verified.
+
+On the 808 PureView, a key icon means the screen is locked. Press **Ctrl+L** or **F13** to unlock it.
+
+Pair physical devices on the host. Select a received file and choose **Forward to device** to send it through the host to a paired device supporting Object Push. Use **Receive on host** to open the host transfer wizard, save the incoming file, then choose **Send to phone**. The host retains control of the physical radio. The emulated phone does not appear as a USB or Bluetooth device in Nokia PC Suite.
+
+## Activity log
+
+Open **Activity log** from the emulator menu. Each window keeps up to 1,500 events in memory. Use **Ctrl+F** to search and **Copy all** or **Copy selection** to copy entries.
+
+## Sound
+
+Audio plays through the default host output. Check the phone profile, the volume in the Symbian app and the host volume mixer. Older DCT4 phones support keypad and system tones only. The 6630 and N70 audio DSP is not emulated.
+
+## Host camera
+
+1. Start a supported phone and open **Camera** in Symbian. **Automatic camera access** is enabled by default. A Symbian app requesting the viewfinder starts the webcam. **Stop camera** appears in the header while it is on.
+2. The emulator uses the default host webcam. To change it, open **Host camera**, stop the preview and select another device. The emulator remembers your choice. If that camera is unavailable, choose another one.
+3. Use the phone controls to take photos. On N95 and N95 8GB, you can also open **Host camera** and click **Phone shutter**. **Save to host** saves a local JPEG and stops the preview.
+4. Close the native viewfinder to release the webcam automatically, or click **Stop camera**. Disable **Automatic camera access** in the menu to use only manual sharing through **Host camera > Connect to phone**.
+
+On the N93, select **Landscape** for a horizontal viewfinder. Use **Options** to switch between image and video modes. Press the center key to take a photo or start recording. Choose **Stop** to save a clip. You can reopen Camera in either mode.
+
+The N93 recorder saves silent 640 × 480 Motion JPEG clips in an MP4 container using the filename supplied by the phone, which may end in `.3gp`. It does not use the microphone. The MMS size limit can shorten a clip and reduce its frame rate. The remaining time on the phone is an estimate. If the phone cannot play the clip, copy it to a PC and use a player with Motion JPEG support.
+
+The emulator builds a camera adapter locally and uses a separate boot image. Your imported firmware files stay unchanged. Preview and still capture support vary by model and firmware. On N95 models the viewfinder can stay black after taking a photo. Close Camera and open it again if that happens.
 
 ## Troubleshooting
 
 - Run `& ".\Setup Engine.cmd" --check` in PowerShell to check the host requirements without starting the engine.
-- If an existing QEMU installation is incomplete, repair it using the [Windows installer](https://www.qemu.org/download/#windows) and rerun setup. Both `qemu-img.exe` and `qemu-system-x86_64.exe` are required.
+- If an existing QEMU installation is incomplete, repair it using the [QEMU installer](https://www.qemu.org/download/#windows) and rerun setup. Both `qemu-img.exe` and `qemu-system-x86_64.exe` are required.
 - If setup stops, check the last error in its window. For startup failures, check `vm.log` and `serial.log` under `.local/engine-setup/` during setup or `.local/vm/` after installation. Close any running emulator before retrying.
 - Setup depends on public software archives. If an archive is unavailable, you can supply your own matching copy of `PDK_4_0a.zip` or `arm-2009q3-63-arm-none-symbianelf-i686-pc-linux-gnu.tar.bz2` in `.local/engine-inputs/` and rerun setup. The files must match the checksums in [Qembian's sources.lock](https://github.com/emgfc/qembian/blob/debcf0e8758983bef07d370a21ce4217b33b131b/sources.lock).
 

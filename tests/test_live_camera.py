@@ -14,6 +14,7 @@ from studio.design import STYLE
 
 class Runner(QObject):
     camera_ready = Signal(bool)
+    camera_receipt = Signal()
 
     def __init__(self):
         super().__init__()
@@ -58,7 +59,7 @@ class LiveCameraTests(TestCase):
         d.show()
         self.addCleanup(d.close)
         self.assertTrue(d.share.isVisible())
-        self.assertFalse(d.share.isEnabled())
+        self.assertEqual(d.share.isEnabled(), self.runner.camera_available)
         self.camera.assert_not_called()
         self.send.assert_not_called()
         return d
@@ -76,11 +77,70 @@ class LiveCameraTests(TestCase):
         d.source.setCurrentIndex(0)
         self.camera.assert_not_called()
         d.start.click()
-        self.assertFalse(d.share.isEnabled())
+        self.assertEqual(d.share.isEnabled(), self.runner.camera_available)
         self.render(d)
         self.assertTrue(d.capture.isEnabled())
         self.send.assert_not_called()
         return d
+
+    def test_automatic_capture_without_a_window_and_cleanup_on_close_or_revoke(self):
+        d = camera.CameraDialog(None, can_transfer=False, live_runner=self.runner)
+        self.addCleanup(d.close)
+        events = []
+        d.previewing.connect(events.append)
+        d.start_automatic()
+        self.assertFalse(d.isVisible())
+        self.assertTrue(d.sharing)
+        self.render(d)
+        self.send.assert_called_once()
+        d.end_automatic()
+        self.send.assert_called_with(None)
+        self.assertFalse(d.sharing)
+        self.assertIsNone(d.camera)
+        d.start_automatic()
+        self.runner.camera_ready.emit(False)
+        self.assertIsNone(d.camera)
+        self.assertEqual(events, [True, False, True, False])
+
+    def test_automatic_capture_uses_default_and_never_switches_a_missing_saved_camera(self):
+        usb = Mock()
+        usb.id.return_value = b'usb'
+        usb.description.return_value = 'USB camera'
+        built_in = camera.QMediaDevices.videoInputs.return_value[0]
+        camera.QMediaDevices.videoInputs.return_value = [built_in, usb]
+        camera.QMediaDevices.defaultVideoInput.return_value = usb
+        d = self.dialog()
+        self.assertEqual(d.source.currentIndex(), 1)
+        d.settings = Mock()
+        d._remember_source(0)
+        d.settings.setValue.assert_called_once_with('cameraSource', b'synthetic'.hex())
+        d.settings.value.return_value = b'synthetic'.hex()
+        d._sources()
+        self.assertEqual(d.source.currentIndex(), 0)
+        camera.QMediaDevices.videoInputs.return_value = [usb]
+        d._sources()
+        self.assertEqual(d.source.currentIndex(), -1)
+        errors = []
+        d.camera_error.connect(errors.append)
+        d.start_automatic()
+        self.camera.assert_not_called()
+        self.assertIn('No camera selected', errors[0])
+
+    def test_one_click_starts_video_and_receipt_expires(self):
+        d = self.dialog()
+        d.share.click()
+        self.assertTrue(d.sharing)
+        self.assertTrue(d.timer.isActive())
+        self.assertIn('Waiting', d.live_note.text())
+        self.render(d)
+        self.send.assert_called_once()
+        self.runner.camera_receipt.emit()
+        self.assertIn('receiving video', d.live_note.text())
+        self.render(d, 12.5)
+        self.assertIn('Waiting', d.live_note.text())
+        d.close()
+        self.send.assert_called_with(None)
+        self.camera.return_value.stop.assert_called_once()
 
     def test_explicit_opt_in_native_size_and_latest_frame_at_most_ten_fps(self):
         d = self.preview()
@@ -164,4 +224,6 @@ class LiveCameraTests(TestCase):
         d._frame()
         self.assertFalse(d.sharing)
         self.send.assert_called_with(None)
-        self.assertFalse(d.share.isEnabled())
+        self.assertIsNone(d.session)
+        self.assertTrue(d.share.isEnabled())  # Retry without reselecting the camera.
+        self.assertFalse(d.share.isChecked())

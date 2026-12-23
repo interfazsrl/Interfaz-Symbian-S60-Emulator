@@ -49,7 +49,7 @@ def _verify(instance, inst, expected):
 
 
 def configure(name, model, mb):
-    """Apply a custom allocation, or remove only the RAM override for 0."""
+    """Apply board defaults and an optional RAM override for the next boot."""
     # Firmware overlays share a board but own separate instances and drives.
     # Retain the full engine ID for the instance and drive ownership checks.
     board_id, separator, profile = model.partition('@')
@@ -83,6 +83,13 @@ def configure(name, model, mb):
         raise ValueError('Invalid board settings in instance.toml.')
     board = overrides.setdefault('board', {})
     previous = board.get('ram_mb', default)
+    if board_id == 'nokia-n95-rm159':
+        # The original N95 uses a portrait panel. Its landscape camera
+        # writes full 320-pixel rows instead of the 240-pixel portrait pitch.
+        display = board.setdefault('display', {})
+        if not isinstance(display, dict):
+            raise ValueError('Invalid display settings in instance.toml.')
+        display.setdefault('line_pitch_turned', 320 * 4)
     if mb:
         board['ram_mb'] = mb
     elif 'ram_mb' in board:
@@ -91,9 +98,9 @@ def configure(name, model, mb):
             del overrides['board']
         if not overrides:
             del candidate['overrides']
-    else:
-        _verify(instance, original, effective)
-        return effective
+    elif not board:
+        # Do not persist an empty board table created by setdefault.
+        candidate = original
     if candidate == original:
         _verify(instance, original, effective)
         return effective

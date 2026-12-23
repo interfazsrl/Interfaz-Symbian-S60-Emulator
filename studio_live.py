@@ -17,17 +17,24 @@ def notify(event, message=''):
     print('STUDIO '+json.dumps([event, message]), file=sys.stderr, flush=True)
 
 
-def prepare(side, run, *, fresh=False):
+def prepare(side, run, *, fresh=False, agent_flags=None):
     """Build the guest tools locally. Only provision a stopped, private emulator."""
+    flags = prepare_agent(side, run, fresh=fresh) if agent_flags is None else agent_flags
     source = Path('studio-guest')
     out = Path('build/n95apps')
-    if not all((out / (name+'.exe')).exists() for name in ('devagent','boothook','dafs')):
-        run('bash', 'src/n95apps/devagent/build-clang.sh')
     version = hashlib.sha256((source/'open_package.cpp').read_bytes() + (source/'build.sh').read_bytes()).hexdigest()
     stamp = out/'ifzopen.version'
     if not (out/'ifzopen.exe').exists() or not stamp.exists() or stamp.read_text() != version:
         run('bash', str(source/'build.sh'))
         stamp.write_text(version)
+    return flags
+
+
+def prepare_agent(side, run, *, fresh=False):
+    """Provision the shared device agent without depending on the package opener."""
+    out = Path('build/n95apps')
+    if not all((out / (name+'.exe')).exists() for name in ('devagent','boothook','dafs')):
+        run('bash', 'src/n95apps/devagent/build-clang.sh')
     image = side/'drives/nvmemory.img'
     if fresh or not image.exists():
         return ['--install']
@@ -112,13 +119,30 @@ def install(client, path, done):
         path.unlink(missing_ok=True)
 
 
-def service(client, side, queue, done, log):
+def service(client, side, queue, done, log, *, bluetooth_808=False):
     prepared = False
     previous = False
+    awake = False
+    retry = 0
     while not done.is_set():
         try:
             state = request(client, 'status', 3)
-            ready = bool(state.get('agent') and state.get('power') == 'on' and state.get('state') == 'idle')
+            connected = bool(state.get('agent') and state.get('power') == 'on')
+            # Belle can stay in "booting" during setup even with an active
+            # screen. Its Bluetooth confirmation temporarily overrides keyguard
+            # but the Received dialog does not. Reset inactivity only, so the
+            # physical lock switch still works. This expires with the session.
+            if not connected:
+                awake = False
+                retry = 0
+            elif bluetooth_808 and not awake and time.monotonic() >= retry:
+                try:
+                    agent(client, 'keepawake', ['on'], timeout=4)
+                    awake = True
+                except (OSError, RuntimeError, ValueError, KeyError) as exc:
+                    print('808 inactivity timer:', exc, file=log, flush=True)
+                    retry = time.monotonic() + 5
+            ready = connected and state.get('state') == 'idle'
             if ready and not previous:
                 # The agent starts before the GUI and application services.
                 groups = agent(client, 'wg')['items']

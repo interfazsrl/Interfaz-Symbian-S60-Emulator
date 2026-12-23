@@ -1,5 +1,7 @@
 """File manager transport to a stopped virtual phone. No paths in shell arguments."""
 import json
+import io
+from functools import lru_cache
 import os
 from pathlib import Path, PureWindowsPath
 import secrets
@@ -8,6 +10,7 @@ import shutil
 import stat
 import re
 import threading
+import zipfile
 from tempfile import TemporaryDirectory
 from PySide6.QtCore import QThread, Signal
 
@@ -15,12 +18,50 @@ from .devices import ROOT
 from .runner import Runner, connect, publish_helper
 
 
+@lru_cache(maxsize=1)
+def _browser_bundle():
+    """Ship the listing code once per request, without any individual SFTP calls."""
+    data = io.BytesIO()
+    with zipfile.ZipFile(data, 'w', compression=zipfile.ZIP_DEFLATED) as archive:
+        archive.write(ROOT / 'bridge.py', '__main__.py')
+        for module in ('studio_files.py', 'studio_card.py', 'studio_storage.py'):
+            archive.write(ROOT / module, module)
+    return data.getvalue()
+
+
+_LIST_BOOTSTRAP = """
+import runpy, sys, tempfile
+with tempfile.NamedTemporaryFile(suffix='.pyz') as bundle:
+    size = int(sys.stdin.buffer.readline())
+    bundle.write(sys.stdin.buffer.read(size))
+    bundle.flush()
+    runpy.run_path(bundle.name, run_name='__main__')
+"""
+
+
+def _read_folder(ssh, runner, parts):
+    # Keep local paths and arbitrary FAT names out of the command. The first
+    # bytes are the known application scripts. The remaining line is JSON.
+    command = ['python3', '-B', '-c', _LIST_BOOTSTRAP, 'list', runner.engine,
+               runner.instance, '0', *map(str, runner.storage)]
+    bundle = _browser_bundle()
+    data = str(len(bundle)).encode() + b'\n' + bundle + json.dumps(parts).encode('ascii') + b'\n'
+    stdin, out, err = ssh.exec_command('cd engine && ' + shlex.join(command), timeout=30)
+    stdin.write(data)
+    stdin.channel.shutdown_write()
+    result = out.read()
+    if out.channel.recv_exit_status():
+        lines = err.read().decode(errors='replace').strip().splitlines()
+        raise RuntimeError(lines[-1].partition(': ')[-1] if lines else 'Cannot open the memory card.')
+    return json.loads(result)
+
+
 def host_name(name):
     reserved = os.path.isreserved(name) if hasattr(os.path, 'isreserved') else PureWindowsPath(name).is_reserved()
     if (not name or name in ('.', '..') or name.endswith(('.', ' ')) or
             not name.isprintable() or any(ch in name for ch in '\\/:*?"<>|') or
             reserved or PureWindowsPath(name).name != name):
-        raise ValueError(f'This name cannot be saved on Windows: {name}')
+        raise ValueError(f'This name cannot be saved on the host: {name}')
     return name
 
 
@@ -165,6 +206,10 @@ class CardJob(QThread):
                         os.link(fresh,dest)
 
     def transfer(self, ssh, runner):
+        if self.operation == 'list':
+            self.stats = _read_folder(ssh, runner, self.parts)
+            self.free = self.stats.get('free')
+            return self.stats['entries']
         if self.operation == 'upload':
             self.progress.emit('Scanning all selected folders...')
         records, files = batch(self.operation, self.paths)
@@ -189,8 +234,7 @@ class CardJob(QThread):
                         sftp.put(str(source), staging + '/' + key)
                         modified = int(source.stat().st_mtime)
                         sftp.utime(staging + '/' + key, (modified, modified))
-                self.progress.emit('Reading memory card...' if self.operation == 'list'
-                                   else 'Checking files on the card...')
+                self.progress.emit('Checking files on the card...')
                 while True:
                     with sftp.open(staging + '/request.json', 'wb') as stream:
                         stream.write(json.dumps(request).encode('ascii'))
@@ -227,8 +271,10 @@ class CardJob(QThread):
 
     def run(self):
         try:
-            self.progress.emit('Opening the virtual card...')
-            with connect() as ssh:
-                self.result = self.transfer(ssh, Runner(self.phone, 'files'))
+            if self.operation != 'list':
+                self.progress.emit('Opening the virtual card...')
+            with connect(self.isInterruptionRequested) as ssh:
+                if not self.isInterruptionRequested():
+                    self.result = self.transfer(ssh, Runner(self.phone, 'files'))
         except Exception as exc:
             self.error = str(exc) or 'Could not access the virtual card.'

@@ -57,8 +57,14 @@ TOPICS = (
         ('Navigate', 'Click the keypad or use the arrow keys to move. Press Enter to select, the number keys to type digits and Backspace to delete.'),
         ('Open the menu', 'Press F8 for the Symbian menu. F5 and F7 activate the left and right softkeys. '
          'F2 starts a call and F3 ends it.'),
+        ('Activity log', 'Open Activity log from the menu. Use Ctrl+F to search. Select entries to copy them. '
+         'Each emulator window keeps its last 1,500 events in memory until you clear the log or exit.'),
+        ('Hear phone sound', 'Sound uses the default host audio output. Select General in Symbian '
+         'and check the volume in the app. First-edition phones and the 6600 support tones only. '
+         'Playback is unavailable on the 6630 and N70.'),
         ('Rotate the view', 'Press Ctrl+R to turn right, Ctrl+Shift+R to turn left or Ctrl+0 to reset. '
          'Touch input and arrow keys follow the rotation.'),
+        ('Nokia 808 screen lock', 'A key in the status bar means the screen is locked. Press Ctrl+L or F13 to toggle the lock.'),
         ('Change the slide or flip position', 'Choose a position below the phone. On sliders, F13 opens the media controls and F14 restores the keypad. '
          'On the N93, use F13 for Landscape, F14 for Open and F17 for Camera 90.'),
     )),
@@ -87,13 +93,52 @@ TOPICS = (
          'Alt-click a point to remove it. Press Ctrl+Z to undo.'),
         ('Save the skin', 'Click Save to keep the skin on this PC. Choose Export to save the photo and the key map together in a file.'),
     )),
-    ('PC camera', 'Use a PC camera', (
-        ('Start a preview', 'Open PC camera from the menu, select a camera and click Start preview.'),
-        ('Share with Symbian', 'On a running 3650, 7650, 6600, 6630, N70 or N93, click Use camera in Symbian. '
-         'Keep the preview open and launch Camera on the phone. Other models support preview or JPEG transfer only.'),
-        ('Use the N93 camera', 'Choose Landscape for a horizontal viewfinder. Press the center key to take a photo. '
-         'Video recording is unavailable. Stop sharing disconnects the phone. Stop preview turns off the PC camera.'),
-        ('Copy a photo', r'On phones that support transfers, stop the phone and open PC camera. Use Capture photo or Choose JPEG, '
+    ('Internet', 'Use mobile data', (
+        ('Operator name', 'With the phone stopped, choose Operator to set the virtual SIM name for all profiles.'),
+        ('Insert the virtual SIM', 'Stop the phone. Enable Internet (virtual SIM) in the menu and start it again. '
+         'This setting applies to supported phones. No physical SIM or Wi-Fi password is needed.'),
+        ('Go online', 'If the phone shows Offline, press F4 briefly, choose General and accept the network prompt.'),
+        ('S60 3rd Edition and later', 'Wait for setup, then choose Interfaz Internet when an app asks for a connection. '
+         'If the list was empty, close and reopen the app.'),
+        ('S60 1st and 2nd Edition', 'Open Tools > Settings > Connection > Access points. If the list is empty, choose Yes to create the first connection. '
+         'Use GPRS or packet data. Name the connection Interfaz Internet and enter internet as the access point name. '
+         'Choose Normal authentication and leave the login blank. Press Back to save, then reopen the browser. '
+         'On 6630 and N70, you can also hold 0 on the home screen and accept the setup prompt.'),
+        ('Services on 3650, 7650 and N-Gage', 'Set Gateway IP address to 10.0.2.2 and Homepage to http://example.com/ '
+         'before saving. Services can display short text from public HTTP pages.'),
+        ('Test a page', 'Try http://example.com/ first. Older Symbian browsers may not support modern HTTPS sites. '
+         'To disconnect, stop the phone and turn off Internet (virtual SIM).'),
+    )),
+    ('Bluetooth', 'Find devices and send files', (
+        ('Enable the controller', 'Stop the phone and check Bluetooth in the emulator menu. '
+         'Start the phone and switch Bluetooth on in Symbian. Set a name when prompted.'),
+        ('Find nearby devices', 'Turn on host Bluetooth. Make the device discoverable and search in Symbian. '
+         'Only Bluetooth Classic devices appear.'),
+        ('Send to this PC', 'In a Symbian app, choose Send > Via Bluetooth. Select Interfaz PC. '
+         'Open Bluetooth files in the emulator and click Save as to keep the file. Unsaved files remain in memory until you exit.'),
+        ('Send to Symbian', 'Open Bluetooth files, choose Send to phone and select one file up to 16 MB. '
+         'Accept it on the phone and open Messaging > Inbox. On the 808, check E:\\Received files. '
+         'If Object Push is unavailable, wait until the phone finishes starting its Bluetooth services and try again.'),
+        ('Connect two phones', 'In Bluetooth files, choose Open another virtual phone. Start a different profile in the new window. '
+         'Enable Bluetooth on both phones and set the receiving phone to Shown to all.'),
+        ('Use a physical device', 'Pair it in Host Bluetooth settings. Select a file and choose Forward to device. '
+         'For incoming files, choose Receive on host, then Send to phone.'),
+        ('Compatibility', 'Support varies by firmware. '
+         'Local connections use Bluetooth Classic without pairing. '
+         'Headsets, audio streaming and services that require a paired link are unavailable.'),
+    )),
+    ('Host camera', 'Use the host camera', (
+        ('Open Camera on the phone', 'Automatic camera access starts the host webcam when a Symbian app uses '
+         'the viewfinder. Stop camera appears in the header while the webcam is on.'),
+        ('Choose a webcam', 'Open Host camera to change the default webcam. Stop the preview before switching.'),
+        ('Take a photo', 'On N95 and N95 8GB, press the shutter key or use Phone shutter in Host camera. On N93, choose Landscape '
+         'and press the center key in image mode.'),
+        ('Record on N93', 'Open Options to switch between image and video modes. In video mode, press the center key '
+         'to record, then choose Stop. Clips use Motion JPEG without sound. The MMS size limit can shorten a clip. '
+         'If the phone cannot play it, copy the file to your PC.'),
+        ('Disconnect', 'Leave the viewfinder or click Stop camera. Turn off Automatic camera access in the menu '
+         'to require Connect to phone for each manual session. Preview only keeps video on the PC.'),
+        ('Copy a photo', r'On phones that support transfers, stop the phone and open Host camera. Use Capture photo or Choose JPEG, '
          r'then click Send to phone to copy the image to E:\Images.'),
     )),
 )

@@ -8,3 +8,8 @@ EXPORTS
     _ZN10TECAMEventC2Ev @ 7 NONAME
     _ZN7CCamera13NewDuplicateLER16MCameraObserver2i @ 8 NONAME
     _ZN7CCamera4NewLER16MCameraObserver2ii @ 9 NONAME
+    IFZListL @ 10 NONAME
+    IFZNewL @ 11 NONAME
+    IFZSet @ 12 NONAME
+    IFZGetL @ 13 NONAME
+    IFZMojaveL @ 14 NONAME

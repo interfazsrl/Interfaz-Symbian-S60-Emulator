@@ -53,6 +53,18 @@ class Camera93Exchange(TestCase):
     def payload(self):
         return b''.join(self.ram[p+cam.HEADER:p+cam.PAGE] for p in self.pages)
 
+    def test_camera_demand_precedes_the_first_host_frame_and_expires(self):
+        self.assertFalse(self.sensor.requesting())
+        self.sensor.next_scan = 0
+        self.assertFalse(self.sensor.requesting())
+        struct.pack_into('<I', self.ram, self.ctrl + 8, 2)
+        self.sensor.next_scan = 0
+        self.assertTrue(self.sensor.requesting())
+        self.assertFalse(any(self.payload()))
+        self.assertTrue(self.publish(3))
+        self.sensor.last_active -= 2
+        self.assertFalse(self.sensor.requesting())
+
     def test_stationary_frames_still_require_a_live_reader(self):
         self.assertFalse(self.publish(1))
         self.assertFalse(self.publish(1))

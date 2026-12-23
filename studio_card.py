@@ -56,6 +56,13 @@ def _card(model, name, mb):
             _run(sys.executable, 'eka1/tools/ngage_card.py', fresh, '--mb', str(mb), blank)
             fresh.chmod(0o600)
             spec = _partition(fresh, mb)
+            if mb == 16:
+                # With the default cluster size, mtools chooses FAT12 for
+                # 16 MiB, but the builder advertises a type 06 FAT16 partition.
+                # Only format the unpublished, empty card, never a saved one.
+                start = int(spec.rsplit('@@', 1)[1]) // _SECTOR
+                _run('mformat', '-i', spec, '-H', str(start), '-T', str(mb * 2048 - start),
+                     '-h', '16', '-s', '63', '-c', '1', '-v', 'NGAGE', '::')
             for folder in _FOLDERS:
                 _run('mmd', '-i', spec, '::/' + folder)
             # Publish atomically without replacing a card created by another caller.

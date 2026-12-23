@@ -82,6 +82,7 @@ class TestVolumes(TestCase):
         self.assertEqual(self.run.call_count, 6)
 
     def test_original_image_length_controls_default_and_matching_custom_size(self):
+        self.external.touch()
         with self.internal.open('wb') as out:
             out.truncate(36*MIB)
         self.mark(self.internal, b'original')
@@ -94,6 +95,7 @@ class TestVolumes(TestCase):
         self.assert_mark(self.internal, b'original')
 
     def test_custom_before_first_boot_leaves_default_initialization_to_qembian(self):
+        self.external.touch()
         self.assertTrue(self.select(32))
         self.mark(self.internal, b'early custom')
         self.assertEqual(storage.defaults(self.side, 32, 0), [0,0])
@@ -107,10 +109,65 @@ class TestVolumes(TestCase):
         self.assertEqual(self.internal.read_bytes(), b'initialized by firmware')
 
     def test_selecting_the_profile_size_initially_does_not_format_over_the_uda(self):
-        self.assertFalse(self.select(64, 1024))
+        with patch.object(device, 'uda_image', return_value='uda-e.img') as uda:
+            self.assertFalse(self.select(64, 1024))
+            self.assertFalse(self.select())
+            self.assertEqual(uda.call_args.args[1], 'E')
         self.assertFalse(self.internal.exists())
         self.assertFalse(self.external.exists())
         self.run.assert_not_called()
+
+    def test_new_card_preformatted_once_for_default_and_matching_custom_capacity(self):
+        for index, first in enumerate((0, 1024)):
+            with self.subTest(first=first):
+                side = self.profile('fresh' + str(index))
+                card = side/'drives'/E
+                with patch.object(storage, '_format', side_effect=lambda image, mb: image.touch()) as fmt:
+                    self.assertFalse(storage.select_volumes(side, MODEL, 0, first))
+                    self.assertEqual(fmt.call_args.args[1], 1024)
+                    self.assertTrue(card.samefile(side/'drives'/'.volumes'/E/'default'))
+                    self.assertFalse((side/'drives'/C).exists())
+                    self.mark(card, b'first')
+                    self.assertFalse(storage.select_volumes(side, MODEL, 0, 0))
+                    self.assert_mark(card, b'first')
+                    self.assertEqual(fmt.call_count, 1)
+
+    def test_card_default_and_custom_keep_separate_data_across_first_boot(self):
+        with patch.object(device, 'drive_sizes', return_value={'nvmem2':'32M'}):
+            self.select(external=33)
+            self.mark(self.external, b'custom')
+            self.select()
+            self.mark(self.external, b'default')
+            self.assertEqual(storage.defaults(self.side, 0, 0), [0,32])
+            self.select(external=33)
+            self.assert_mark(self.external, b'custom')
+            self.select(external=32, external_only=True)
+            self.assert_mark(self.external, b'default')
+            self.assertTrue(self.external.samefile(self.library/E/'default'))
+            self.assertFalse((self.library/E/'32MB').exists())
+            self.assertEqual(self.run.call_count, 4)
+
+    def test_failed_first_default_card_format_keeps_active_custom_card(self):
+        self.select(external=33)
+        self.mark(self.external, b'custom')
+        with patch.object(storage, '_format', side_effect=OSError('format failed')):
+            with self.assertRaisesRegex(OSError, 'format failed'):
+                self.select()
+        self.assert_mark(self.external, b'custom')
+        self.assertTrue(self.external.samefile(self.library/E/'33MB'))
+        self.assertFalse((self.library/E/'default').exists())
+
+    def test_default_card_created_during_format_is_never_overwritten(self):
+        def publish_elsewhere(image, mb):
+            image.write_bytes(b'new')
+            self.external.write_bytes(b'concurrent')
+
+        with patch.object(storage, '_format', side_effect=publish_elsewhere):
+            with self.assertRaises(FileExistsError):
+                self.select()
+        self.assertFalse((self.library/E/'default').exists())
+        self.assertFalse(self.select())
+        self.assertEqual(self.external.read_bytes(), b'concurrent')
 
     def test_zero_storage_overrides_restore_both_drives_after_a_partial_switch(self):
         self.internal.write_bytes(b'old phone')
@@ -151,6 +208,7 @@ class TestVolumes(TestCase):
                 self.assertFalse((self.library/C/'32MB').exists())
                 self.assertEqual(set(self.drives.iterdir()), {self.internal,self.library})
         self.run.side_effect = None
+        self.external.touch()
         self.assertTrue(self.select(32))
 
     def test_interrupted_replace_can_retry_without_losing_either_image(self):
@@ -160,6 +218,7 @@ class TestVolumes(TestCase):
                 self.select(32)
         self.assertEqual(self.internal.read_bytes(), b'original')
         self.assertEqual(set(self.drives.iterdir()), {self.internal,self.library})
+        self.external.touch()
         self.select(32)
         self.mark(self.internal, b'new')
         with patch.object(storage.os, 'replace', side_effect=OSError('interrupted')):
@@ -172,6 +231,7 @@ class TestVolumes(TestCase):
         self.assert_mark(self.internal, b'new')
 
     def test_unexpected_replacement_is_neither_erased_nor_mistaken_for_default(self):
+        self.external.touch()
         self.internal.write_bytes(b'original')
         self.select(32)
         self.mark(self.internal, b'custom')
@@ -185,6 +245,7 @@ class TestVolumes(TestCase):
         self.assert_mark(self.library/C/'32MB', b'custom')
 
     def test_incomplete_custom_image_is_rejected_without_reformatting(self):
+        self.external.touch()
         self.internal.write_bytes(b'original')
         self.select(32)
         self.select()
@@ -198,6 +259,7 @@ class TestVolumes(TestCase):
         self.run.assert_not_called()
 
     def test_truncated_active_custom_image_is_also_rejected(self):
+        self.external.touch()
         self.internal.write_bytes(b'original')
         self.select(32)
         self.internal.write_bytes(b'incomplete')
@@ -208,6 +270,8 @@ class TestVolumes(TestCase):
 
     def test_separate_instances_keep_different_files_at_the_same_capacity(self):
         other = self.profile('phone2')
+        self.external.touch()
+        (other/'drives'/E).touch()
         self.select(32)
         self.mark(self.internal, b'first')
         storage.select_volumes(other, MODEL, 32, 0)

@@ -9,6 +9,8 @@ from PySide6.QtCore import Qt,QEvent,QTimer,QLockFile,QLocale,QSize,QSignalBlock
 from PySide6.QtGui import QImage,QIcon,QDesktopServices,QPixmap,QPainter,QPen,QColor,QTransform
 from studio.design import apply_style, label, button, panel, PhoneItem, icon
 from studio.phone_menu import PhoneMenu
+from studio.operator_dialog import OperatorDialog, operator_name
+from studio.activity_log import ActivityLog
 from studio.devices import ROOT,DATA,PHONES,DEFAULT_PHONE
 from studio.profiles import ProfileDialog,load_profiles
 from studio.editor import Editor
@@ -17,7 +19,8 @@ from studio.library import VIEWS
 from studio.canvas import Face
 from studio.skins import KEYS
 from studio.keymap import FLIP_KEYS, qcode
-from studio.runner import Runner,poweroff
+from studio.runner import Runner,poweroff,warm_engine
+from guest.legacy_network import LEGACY_NETWORK_MODELS
 from studio.variants import active as active_firmware
 from studio import __version__, early_import, rom_library
 import machine
@@ -49,6 +52,8 @@ def menu_icon():
 
 
 class Studio(QMainWindow):
+    # A companion has no Qt parent. Keep it alive if the first window closes.
+    open_companions=set()
     def __init__(self,profile_error=None):
         super().__init__()
         self.setWindowTitle(f'Interfaz Symbian S60 Emulator v{__version__}')
@@ -57,6 +62,14 @@ class Studio(QMainWindow):
         self.worker=None;self.closing=False;self.used=False;self.editing=False;self.problem=None;self.last=''
         self.live_ready=False;self.sending_package=False;self.flip_frame=None
         self.camera_window=None
+        self.bt_window=None
+        self.activity=ActivityLog(self)
+        self.companion=None
+        self.camera_idle=QTimer(self)
+        self.camera_idle.setSingleShot(True)
+        self.camera_idle.setInterval(2000)
+        self.camera_idle.timeout.connect(self.viewfinder_closed)
+        self.camera_requested=False
         base=panel('main');self.setCentralWidget(base)
         root=QVBoxLayout(base);root.setSpacing(0);root.setContentsMargins(0,0,0,0)
         self.splitter=QSplitter(Qt.Horizontal)
@@ -66,8 +79,9 @@ class Studio(QMainWindow):
         root.addWidget(self.splitter,1)
         side=panel('side');side.setMinimumWidth(206);self.splitter.addWidget(side)
         self.side=side
-        self.uptime=QTimer(self);self.uptime.setInterval(1000)
-        self.uptime.timeout.connect(self.tick)
+        self.fps_timer=QTimer(self)
+        self.fps_timer.setInterval(1000)
+        self.fps_timer.timeout.connect(lambda: self.face.update_fps(time.monotonic()))
         column=QVBoxLayout(side);column.setContentsMargins(0,0,0,0);column.setSpacing(0)
         v=QVBoxLayout();v.setContentsMargins(12,21,12,12);v.setSpacing(12)
         column.addLayout(v,1)
@@ -95,8 +109,6 @@ class Studio(QMainWindow):
         v.addWidget(self.list,1)
         self.add=button('Add profile',self.add_profile)
         self.add.setFocusPolicy(Qt.StrongFocus)
-        self.note=label('');self.note.setAlignment(Qt.AlignCenter);self.note.hide()
-        v.addWidget(self.note)
         self.side_footer=panel('bottom')
         actions=QHBoxLayout(self.side_footer);actions.setContentsMargins(12,12,12,12)
         actions.addWidget(self.add)
@@ -137,8 +149,25 @@ class Studio(QMainWindow):
         self.skin=self.menu.addAction('Skin')
         self.skin.setCheckable(True)
         self.skin.toggled.connect(self.toggle)
-        self.camera=self.menu.addAction('PC camera',self.camera_dialog)
+        self.camera=self.menu.addAction('Host camera',self.camera_dialog)
+        self.auto_camera=self.menu.addAction('Automatic camera access')
+        self.auto_camera.setCheckable(True)
+        self.auto_camera.setChecked(self.layout_settings.value('autoCamera',True,type=bool))
+        self.auto_camera.setToolTip('Use the selected webcam while a Symbian app requests live video.')
+        self.auto_camera.toggled.connect(self.camera_policy)
+        self.internet=self.menu.addAction('Internet (virtual SIM)')
+        self.internet.setCheckable(True)
+        self.internet.toggled.connect(self.set_internet)
+        self.operator_action=self.menu.addAction('Operator...',self.edit_operator)
+        self.bluetooth=self.menu.addAction('Bluetooth')
+        self.bluetooth.setCheckable(True)
+        self.bluetooth.toggled.connect(self.set_bluetooth)
+        self.bt_files=self.menu.addAction('Bluetooth files...',self.bluetooth_dialog)
         self.menu.addSeparator()
+        self.screen_lock=self.menu.addAction('Lock / Unlock',self.toggle_screen_lock)
+        self.screen_lock.setShortcut('Ctrl+L')
+        self.screen_lock.setAutoRepeat(False)
+        self.addAction(self.screen_lock)
         def rotation_action(title, shortcut, step):
             action=self.menu.addAction(title,lambda: self.rotate_phone(step))
             action.setShortcut(shortcut)
@@ -150,9 +179,14 @@ class Studio(QMainWindow):
         self.reset_rotation=rotation_action('Reset rotation','Ctrl+0',0)
         self.menu.addAction('Fit to window',self.face_fit)
         self.menu.addSeparator()
+        self.log_action=self.menu.addAction('Activity log',self.show_activity)
         self.help=self.menu.addAction('Help',self.guide)
         self.about=self.menu.addAction('About',self.show_about)
         self.start=button('Start',self.activate,'primary');self.start.setMinimumWidth(94)
+        self.camera_stop=button('Stop camera',self.stop_camera,'primary')
+        self.camera_stop.setToolTip('Stop the host camera')
+        self.camera_stop.hide()
+        bar.addWidget(self.camera_stop)
         bar.addWidget(self.menu_button)
         bar.addWidget(self.start)
         body.addWidget(top)
@@ -203,13 +237,18 @@ class Studio(QMainWindow):
         angle=self.face.rotation*90
         self.report('View rotated '+str(angle)+' degrees. Ctrl+0 restores the original view.' if angle
                     else 'Original view. Ctrl+R rotates right. Ctrl+Shift+R rotates left.')
-    def tick(self):
-        if self.worker and self.worker.action=='run':
-            now=time.monotonic()
-            elapsed=int(now-self.started)
-            self.face.update_fps(now)
-            self.note.setText('%02d:%02d'%divmod(elapsed,60))
-            self.note.show()
+    def show_activity(self):
+        self.release()
+        if self.activity.isMinimized():self.activity.showNormal()
+        else:self.activity.show()
+        self.activity.raise_()
+        self.activity.activateWindow()
+    def record(self,source,message):
+        self.activity.record(self.phone.display_name,source,message)
+    def engine_message(self,message):
+        self.record('Engine',message)
+        if self.worker and (self.worker.action!='run' or self.face.frame.isNull()):
+            self.report(message)
     def report(self,s):self.info.setText(s)
     def filter(self,q):
         q=q.strip().casefold()
@@ -253,6 +292,14 @@ class Studio(QMainWindow):
         if code and self.worker and self.worker.action=='run' and not self.worker.stopping and not self.face.frame.isNull():
             self.worker.send('key',code,True)
             self.worker.send('key',code,False)
+    def toggle_screen_lock(self):
+        # The 808 lock slide springs back. Release only on the same session.
+        worker=self.worker
+        if (self.phone.board_code!='RM-807' or self.editing or 'lock' in self.face.down
+                or not worker or worker.action!='run' or worker.stopping or self.face.frame.isNull()):
+            return
+        self.key('lock',True)
+        QTimer.singleShot(130,self,lambda: self.key('lock',False) if self.worker is worker else None)
     def show_flip_frame(self,view):
         # ShmFb returns the fixed portrait panel. On the N93 the LCD turns
         # independently of the keypad, already in position in each photo.
@@ -300,7 +347,28 @@ class Studio(QMainWindow):
         self.rom_folder.setVisible(bool(stored))
         self.rom_folder.setEnabled(not busy)
         self.package_state()
+        from studio.runner import CAMERA_MODELS
         self.camera.setEnabled(not busy or running)
+        self.auto_camera.setEnabled(m.engine in CAMERA_MODELS)
+        supported=bool(m.engine and (not m.legacy or m.engine in LEGACY_NETWORK_MODELS))
+        self.internet.setEnabled(not busy and supported)
+        self.operator_action.setEnabled(not busy and supported)
+        with QSignalBlocker(self.internet):
+            self.internet.setChecked(supported and self.layout_settings.value('virtualSIM',False,type=bool))
+        self.internet.setToolTip('This phone has no packet data driver yet.' if not supported else
+                                 'Stop the phone to change its SIM.' if busy else
+                                 'Use the host internet connection')
+        self.has_bluetooth=bool(m.engine)
+        self.bluetooth.setText('Bluetooth' if self.has_bluetooth else 'Bluetooth (unavailable)')
+        with QSignalBlocker(self.bluetooth):
+            self.bluetooth.setChecked(self.has_bluetooth and self.layout_settings.value('bluetooth/'+m.id,False,type=bool))
+        self.bluetooth.setEnabled(self.has_bluetooth and not busy)
+        self.bluetooth.setToolTip('This profile has no working Bluetooth driver.' if not self.has_bluetooth else
+                                  'Stop the phone to change Bluetooth.' if busy else
+                                  'Use host Bluetooth for nearby device searches')
+        self.bt_files.setEnabled(not busy or running)
+        self.screen_lock.setVisible(running and m.board_code=='RM-807' and not self.editing)
+        if self.bt_window:self.bt_window.refresh()
         from studio.memory import storage_layout
         has_card=bool(storage_layout(m)[1])
         self.card.setEnabled(ready and not busy and has_card)
@@ -311,6 +379,17 @@ class Studio(QMainWindow):
         self.start.setObjectName('stop' if playing else 'primary')
         self.start.style().unpolish(self.start);self.start.style().polish(self.start)
         self.start.setEnabled(running or (not busy and ready))
+        self.ram.setEnabled(not self.companion)
+        if self.companion:
+            peer=self.companion
+            self.add.setEnabled(False)
+            self.rom.setEnabled(False)
+            if not busy and peer.worker and peer.phone.id==m.id:
+                self.start.setEnabled(False)
+                self.card.setEnabled(False)
+                self.package.setEnabled(False)
+                self.camera.setEnabled(False)
+                self.bluetooth.setEnabled(False)
         self.skin.setText('Done editing skin' if self.editing else 'Skin')
         self.rotate_right.setEnabled(not self.editing)
         self.rotate_left.setEnabled(not self.editing)
@@ -320,8 +399,8 @@ class Studio(QMainWindow):
         if not busy:
             self.face.caption='POWER OFF' if ready else ('ROM STORED' if stored else 'NO ROM')
         if self.editing:self.report('Scroll to zoom. Right-drag to pan. Changes are saved automatically.')
-        elif playing:self.report('F5 Left softkey    /    Enter OK    /    F7 Right softkey    /    F8 Menu')
-        elif ready:self.report('Firmware '+active_firmware(m)[0]+' is ready. Virtual phone data stays on this PC.')
+        elif playing:self.info.clear()
+        elif ready:self.report('Firmware '+active_firmware(m)[0])
         elif stored and m.engine:self.report('Choose Import ROM, then Use saved ROM to build the phone.')
         elif stored:self.report(f'Firmware {stored["version"]} imported. No emulated board for {m.code} yet.')
         elif not m.engine:self.report('ROM import and skin editing available. No emulated board for '+m.code+' yet.')
@@ -348,10 +427,79 @@ class Studio(QMainWindow):
         dialog=FirmwareDialog(self,self.phone)
         if dialog.exec() and dialog.pairs:self.launch('build',dialog.pairs,dialog.version)
         dialog.deleteLater()
-    def camera_dialog(self):
+    def set_internet(self,enabled):
+        self.layout_settings.setValue('virtualSIM',enabled)
+        self.layout_settings.sync()
+        self.record('Network','Virtual SIM enabled' if enabled else 'Virtual SIM disabled')
+    def edit_operator(self):
+        self.release()
+        dialog=OperatorDialog(self,self.layout_settings)
+        dialog.exec()
+        dialog.deleteLater()
+    def set_bluetooth(self,enabled):
+        self.layout_settings.setValue('bluetooth/'+self.phone.id,enabled)
+        self.layout_settings.sync()
+        self.record('Bluetooth','Controller enabled' if enabled else 'Controller disabled')
+    def bluetooth_dialog(self):
+        from studio.bt_dialog import BluetoothDialog
+        self.release()
+        if self.bt_window is None:self.bt_window=BluetoothDialog(self)
+        self.bt_window.refresh()
+        self.bt_window.show()
+        self.bt_window.raise_()
+        return self.bt_window
+    def bt_status(self,scan):
+        if self.bt_window:self.bt_window.refresh()
+        if scan!=self.last_bt_scan:
+            self.last_bt_scan=scan
+            self.record('Bluetooth',('Visible' if scan & 1 else 'Hidden') if scan & 2 else 'Off')
+    def bt_message(self,text):
+        self.record('Bluetooth',text)
+        if self.bt_window and self.bt_window.isVisible():self.bt_window.feedback(text)
+    def bt_received(self,name,data):
+        self.record('Bluetooth',f'Received a file ({len(data):,} bytes)')
+        self.bluetooth_dialog().incoming(name,data)
+    def can_open_peer(self):
+        return bool(not self.companion and self.worker and self.worker.action=='run' and
+                    not self.worker.stopping and getattr(self.worker,'bluetooth',False) and
+                    not self.face.frame.isNull())
+    def second_phone(self):
+        if not self.can_open_peer():return
+        second=Studio(self.profile_error)
+        self.open_companions.add(second)
+        self.companion=second
+        second.companion=self
+        idx=next((i for i,p in enumerate(PHONES) if p.id!=self.phone.id and
+                  p.engine and p.state.exists()),0)
+        second.list.setCurrentRow(idx)
+        second.state()
+        self.state()
+        if self.bt_window:self.bt_window.hide()
+        second.show()
+    def camera_policy(self,enabled):
+        self.layout_settings.setValue('autoCamera',enabled)
+        self.layout_settings.sync()
+        self.viewfinder_closed()
+    def stop_camera(self):
+        if self.camera_window:self.camera_window.reject()
+    def viewfinder_active(self):
+        if (self.sender() is not self.worker or not self.worker or self.worker.stopping
+                or not self.auto_camera.isChecked() or self.closing):return
+        # Ignore a single boot-time sensor probe. Rearm only after the
+        # viewfinder actually closes, so a manual stop stays stopped.
+        continuing=self.camera_idle.isActive()
+        self.camera_idle.start()
+        if not continuing or self.camera_requested:return
+        self.camera_requested=True
+        dialog=self.camera_controls()
+        if dialog:dialog.start_automatic()
+    def viewfinder_closed(self):
+        self.camera_idle.stop()
+        self.camera_requested=False
+        if self.camera_window:self.camera_window.end_automatic()
+    def camera_controls(self):
         from studio.camera import CameraDialog
         from studio.runner import CAMERA_MODELS
-        self.release()
         if self.worker and (self.worker.action!='run' or self.worker.stopping):return
         if not self.camera_window:
             if self.worker and self.phone.engine in CAMERA_MODELS:
@@ -360,11 +508,25 @@ class Studio(QMainWindow):
                 dialog=CameraDialog(self,can_transfer=not self.worker and self.package.isEnabled())
             self.camera_window=dialog
             dialog.finished.connect(self._camera_closed)
-            dialog.show()
-        if self.camera_window.isMinimized():self.camera_window.showNormal()
-        self.camera_window.raise_()
-        self.camera_window.activateWindow()
+            dialog.previewing.connect(self.camera_preview)
+            dialog.camera_error.connect(self.camera_error)
+        return self.camera_window
+    def camera_preview(self,active):
+        self.camera_stop.setVisible(active)
+        self.record('Camera','Host camera started' if active else 'Host camera stopped')
+    def camera_error(self,message):
+        self.record('Camera',message)
+        self.report(message)
+    def camera_dialog(self):
+        self.release()
+        dialog=self.camera_controls()
+        if not dialog:return
+        dialog.show()
+        if dialog.isMinimized():dialog.showNormal()
+        dialog.raise_()
+        dialog.activateWindow()
     def _camera_closed(self,result):
+        self.camera_stop.hide()
         window,self.camera_window=self.camera_window,None
         path=window.transfer_path if result==QDialog.Accepted else None
         window.deleteLater()
@@ -407,61 +569,86 @@ class Studio(QMainWindow):
         answer=QMessageBox.question(self,'Add package',question,QMessageBox.Yes|QMessageBox.Cancel,QMessageBox.Cancel)
         if answer!=QMessageBox.Yes or not connected():return
         self.sending_package=True;self.package_state()
+        self.record('Installer','Sending package to Symbian')
         self.report('Sending '+path.name+' to the Symbian installer...')
         try:
             if session.install(path) is False:self.install_error('The installer connection is unavailable.')
         except (OSError,ValueError,RuntimeError) as exc:self.install_error(str(exc))
     def install_ready(self,ready):
+        if ready and not self.live_ready:self.record('Installer','Ready')
         self.live_ready=ready
         if ready:self.sending_package=False
         self.package_state()
     def install_error(self,message):
+        self.record('Installer',message)
         self.sending_package=False;self.package_state()
         if not self.closing:
             self.report('Could not open the package in the Symbian installer.')
             QMessageBox.warning(self,'Add package',message)
     def launch(self,action,pairs=(),version=None):
         if self.worker:return
+        if self.companion and self.companion.worker and self.companion.phone.id==self.phone.id:
+            self.report('This phone is already open in the other window.')
+            return
         if self.camera_window:self.camera_window.close()
         self.problem=None;self.last=''
         if self.phone.engine:self.used=True
         w=self.worker=Runner(self.phone,action,pairs)
         if version:w.version=version
-        w.message.connect(self.report);w.failed.connect(self.failure);w.success.connect(self.result)
+        w.activity.connect(self.record)
+        w.message.connect(self.engine_message);w.failed.connect(self.failure);w.success.connect(self.result)
         w.frame.connect(self.show_frame);w.finished.connect(self.finished)
         if action=='run':
+            w.online=self.internet.isChecked()
+            w.operator=operator_name(self.layout_settings)
+            w.bluetooth=self.bluetooth.isChecked()
+            self.last_bt_scan=None
+            self.record('Session','Starting '+self.phone.code)
+            if w.online:self.record('Network','Starting virtual SIM')
+            if w.bluetooth:
+                self.record('Bluetooth','Starting controller')
+                w.bt_state.connect(self.bt_status)
+                w.bt_message.connect(self.bt_message)
+                w.bt_file.connect(self.bt_received)
+            w.viewfinder.connect(self.viewfinder_active)
             self.live_ready=False;self.sending_package=False
             w.install_ready.connect(self.install_ready);w.install_error.connect(self.install_error)
-        if action=='run':
-            self.started=time.monotonic()
-            self.face.start_fps(self.started)
-            self.uptime.start()
-        self.state();self.face.setFocus();w.start()
-    def failure(self,s):self.problem=s
-    def result(self,s):self.last=s
+            self.face.start_fps(time.monotonic())
+            self.fps_timer.start()
+        self.state()
+        if self.companion:self.companion.state()
+        self.face.setFocus();w.start()
+    def failure(self,s):
+        self.problem=s
+        self.record('Error',s)
+    def result(self,s):
+        self.last=s
+        self.record('Engine',s)
     def show_frame(self,img):
         self.face.pending_frame=True
-        if self.face.frame.isNull() and not self.editing:
-            if self.phone.legacy:self.report('First boot can take several minutes. Leave the phone running at the Nokia logo.')
-            elif self.phone.board_code=='RM-807':self.report('First boot can take several minutes. Keep the phone running while the dots move.')
-            else:self.report('Startup can take a minute.    /    F5 Left    /    Enter OK    /    F7 Right    /    F8 Menu')
         first=self.face.frame.isNull()
         if self.phone.board_code=='RM-55':
             self.flip_frame=img
             self.show_flip_frame(self.view.currentText())
         else:self.face.set_frame(img)
         if first:
+            self.record('Display',f'First frame ({img.width()} x {img.height()})')
+            if not self.editing:self.info.clear()
             self.package_state()
+            if self.bt_window:self.bt_window.refresh()
             view=self.view.currentText()
             if view=='Media':self.send_view_key('media-open')
             elif self.phone.board_code=='RM-55' and view!='Open':self.send_view_key(FLIP_KEYS[view])
     def finished(self):
-        if self.camera_window:self.camera_window.close()
+        self.viewfinder_closed()
+        self.stop_camera()
         self.flip_frame=None
-        self.uptime.stop();self.note.hide();self.note.clear()
+        self.fps_timer.stop()
         self.face.fps.hide()
         self.face.pending_frame=False
+        if self.worker.action=='run':self.record('Session','Stopped')
         w=self.worker;self.worker=None;w.deleteLater();self.face.down.clear();self.face.frame=QImage();self.state()
+        if self.companion:self.companion.state()
         if self.last:self.report(self.last)
         if self.closing:self.close()
         elif self.problem:QMessageBox.warning(self,'Interfaz Symbian S60 Emulator',self.problem)
@@ -478,7 +665,17 @@ class Studio(QMainWindow):
         self.face.update()
         if self.worker and self.worker.action=='run' and not self.worker.stopping and not self.face.frame.isNull():
             code=qcode(self.phone,k)
-            if code:self.worker.send('key',code,down)
+            if code and k in ('f15','f16') and self.phone.board_code in ('RM-159','RM-320'):
+                # The N95 shutter makes two contacts. Keep the focus contact
+                # closed until both the half press and full press are released.
+                if k=='f15':
+                    if 'f16' not in self.face.down:self.worker.send('key',code,down)
+                else:
+                    focus=qcode(self.phone,'f15') if 'f15' not in self.face.down else None
+                    if down and focus:self.worker.send('key',focus,True)
+                    self.worker.send('key',code,down)
+                    if not down and focus:self.worker.send('key',focus,False)
+            elif code:self.worker.send('key',code,down)
             elif down:self.report(KEYS.get(k,k)+' has no input route for this phone.')
         elif down and k=='f4' and self.start.isEnabled() and not self.worker:self.activate()
         elif self.worker:return
@@ -501,6 +698,7 @@ class Studio(QMainWindow):
                         self.view.setCurrentText(N93_VIEWS[e.key()])
                     return True
                 k=HOST.get(e.key())
+                if self.phone.board_code=='RM-807' and e.key()==Qt.Key_F13:k='lock'
                 if self.phone.board_code=='RM-530':k=E72_HOST.get(e.key(),k)
                 if k:
                     arrows=('up','right','down','left')
@@ -540,6 +738,10 @@ class Studio(QMainWindow):
         self.help_window.raise_()
         self.help_window.activateWindow()
     def closeEvent(self,e):
+        if self.bt_window and self.bt_window.job:
+            self.report('Wait for the Bluetooth operation to finish.')
+            e.ignore()
+            return
         if self.camera_window:self.camera_window.close()
         if self.worker:
             e.ignore()
@@ -547,7 +749,22 @@ class Studio(QMainWindow):
                 self.closing=True;self.activate();self.report('Closing session...')
             else:self.report('Wait for the transfer to finish before closing the emulator.')
             return
-        if self.used:poweroff()
+        if self.bt_window and self.bt_window.pending:
+            if QMessageBox.question(self,'Bluetooth files','Discard unsaved Bluetooth files and close?',
+                                    QMessageBox.Yes|QMessageBox.Cancel,QMessageBox.Cancel)!=QMessageBox.Yes:
+                e.ignore()
+                self.closing=False
+                self.bluetooth_dialog()
+                return
+        if self.companion:
+            other=self.companion
+            other.used=other.used or self.used
+            other.companion=None
+            self.companion=None
+            other.state()
+        elif self.used:poweroff()
+        self.open_companions.discard(self)
+        self.activity.close()
         e.accept()
 
 def main():
@@ -574,6 +791,7 @@ def main():
     if code:
         window.list.setCurrentRow(next((i for i,m in enumerate(PHONES) if m.code==code.upper()),window.list.currentRow()))
     window.show()
+    window.used=warm_engine(PHONES)
     if '--start' in sys.argv and window.start.isEnabled():
         QTimer.singleShot(100,window.start.click)
     sys.exit(app.exec())

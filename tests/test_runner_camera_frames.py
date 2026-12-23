@@ -26,12 +26,13 @@ class RunnerCameraFrames(TestCase):
         return session
 
     def test_requires_supported_model_and_valid_frame(self):
-        unsupported = self.ready('RM-320')
+        unsupported = self.ready('NEM-4')
         self.assertFalse(unsupported.camera_available)
         self.assertFalse(unsupported.camera_frame(self.image))
         self.assertFalse(unsupported.camera_frame(None))
         self.assertTrue(unsupported.pending.empty())
-        for code in ('RM-84', 'RM-1', 'NHL-10', 'NHL-8', 'NHL-2NA', 'RM-55'):
+        for code in ('RM-84', 'RM-1', 'NHL-10', 'NHL-8', 'NHL-2NA', 'RM-55', 'RM-320', 'RM-159',
+                     'RM-132', 'RM-346', 'RM-38', 'RM-356', 'RM-530', 'RM-807'):
             with self.subTest(code=code):
                 session = self.ready(code)
                 self.assertTrue(session.camera_available)
@@ -39,6 +40,14 @@ class RunnerCameraFrames(TestCase):
                 self.assertFalse(session.wake.is_set())
                 session.read_notifications(b'STUDIO ["camera",false]\n')
                 self.assertFalse(session.camera_frame(self.image))
+
+    def test_high_detail_sensor_frame_fits_the_native_camera_buffer(self):
+        from random import Random
+        pixels = Random(31).randbytes(640 * 480 * 3)
+        frame = QImage(pixels, 640, 480, QImage.Format_RGB888)
+        jpeg = b64decode(runner._sensor_jpeg(frame), validate=True)
+        self.assertLessEqual(len(jpeg), 256 * 1024)
+        self.assertEqual(QImage.fromData(jpeg).size(), frame.size())
 
     def test_only_latest_snapshot_sent_once_as_center_cropped_jpeg(self):
         for width, height in ((1280, 480), (640, 960)):

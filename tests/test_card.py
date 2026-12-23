@@ -77,12 +77,15 @@ class Cards(unittest.TestCase):
         with first.open('rb') as src:
             src.seek(-4, 2)
             self.assertEqual(src.read(), b'kept')
-        self.assertEqual(self.calls.count('mformat'), 3)
+        self.assertEqual(self.calls.count('mformat'), 4)
 
     def test_stopped_transfer_can_create_a_6600_card_first(self):
         spec = card_spec('nokia6600', 'snhl10', 16)
         self.assertEqual(spec, card_options('nokia6600', 'snhl10', 16)[1] + '@@32256')
-        self.assertEqual(self.calls.count('mformat'), 1)
+        formats = [call.args[0] for call in self.runner.call_args_list if call.args[0][0] == 'mformat']
+        self.assertEqual(len(formats), 2)
+        self.assertEqual(formats[-1][formats[-1].index('-c') + 1], '1')
+        self.assertNotEqual(formats[-1][2], spec)
 
     def test_unsupported_boards_and_invalid_requests_never_write_files(self):
         self.assertEqual(card_options('nokian70', 'srm84'), [])
@@ -150,5 +153,10 @@ class Cards(unittest.TestCase):
         builder.parent.mkdir(parents=True)
         shutil.copyfile(BUILDER, builder)
         spec = card_spec('ngage', 'snem4', 16)
+        with Path(spec.split('@@')[0]).open('rb') as image:
+            image.seek(OFFSET)
+            boot = image.read(512)
+        self.assertEqual(boot[13], 1)
+        self.assertEqual(boot[54:62], b'FAT16   ')
         for folder in ('Images', 'Install', 'Music', 'Sounds/Digital'):
             subprocess.run(['mdir', '-i', spec, '::/' + folder], check=True, capture_output=True)

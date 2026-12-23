@@ -65,6 +65,8 @@ class GuestMemoryTests(unittest.TestCase):
         original = instance.read(name)
         default = instance.profile(original)['board']['ram_mb']
         self.assertEqual(DEFAULT_MB[model.partition('@')[0]], default)
+        if model.partition('@')[0] == 'nokia-n95-rm159':
+            original['overrides'] = {'board': {'display': {'line_pitch_turned': 1280}}}
         for mb in (default, default + 1, MAX_MB):
             self.assertEqual(configure(name, model, mb), mb)
             saved = instance.read(name)
@@ -72,6 +74,24 @@ class GuestMemoryTests(unittest.TestCase):
             self.assertEqual(instance.profile(saved)['board']['ram_mb'], mb)
         self.assertEqual(configure(name, model, 0), default)
         self.assertEqual(instance.read(name), original)
+
+    def test_n95_landscape_pitch_on_default_boot_and_ram_changes(self):
+        model = 'nokia-n95-rm159'
+        self.create(model=model, overrides={'board': {'display': {'line_pitch': 960}}})
+        for mb in (0, 256, 0):
+            configure('test', model, mb)
+            settings = instance.profile(instance.read('test'))['board']['display']
+            self.assertEqual(settings['line_pitch_turned'], 320 * 4)
+            self.assertEqual(settings['line_pitch'], 240 * 4)
+        with patch.object(instance, 'write', side_effect=AssertionError('rewrote default')):
+            configure('test', model, 0)
+
+    def test_n95_explicit_display_override_is_preserved(self):
+        model = 'nokia-n95-rm159'
+        file = self.create(model=model, overrides={'board': {'display': {'line_pitch_turned': 1296}}})
+        original = file.read_bytes()
+        configure('test', model, 0)
+        self.assertEqual(file.read_bytes(), original)
 
     def test_preserve_other_settings_drives_and_snapshots(self):
         file = self.create(notes='Keep this', overrides={'board': {'vram_mb': 8},

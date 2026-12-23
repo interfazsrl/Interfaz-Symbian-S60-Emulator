@@ -19,16 +19,17 @@ def _format(image, mb):
            stdin=sp.DEVNULL, timeout=30)
 
 
-def _select(folder, image, mb, default_mb):
+def _select(folder, image, mb, default_mb, *, format_default=False):
     active = folder / image
     library = folder / '.volumes' / image
     default = library / 'default'
     if any(p.is_symlink() for p in (folder, active, library, library.parent, default)):
         raise ValueError('Unexpected linked drive path. The current drive was left untouched.')
-    if not mb and not library.exists():
+    present = active.exists()
+    if not mb and not library.exists() and (present or not format_default):
         return False
     library.mkdir(mode=0o700, parents=True, exist_ok=True)
-    if active.exists():
+    if present:
         if not active.is_file():
             raise ValueError('Invalid drive file.')
         if not any(item.is_file() and item.samefile(active) for item in library.iterdir()):
@@ -41,24 +42,33 @@ def _select(folder, image, mb, default_mb):
         raise ValueError('Invalid saved volume.')
     if target != default and target.exists() and target.stat().st_size != mb * 1048576:
         raise ValueError('The saved volume is incomplete. It was not reformatted.')
-    if target.exists() and active.exists() and target.samefile(active):
+    if target.exists() and present and target.samefile(active):
         return False
     with tempfile.TemporaryDirectory(dir=folder) as temp:
         swap = Path(temp) / image
         if not target.exists():
-            if target == default:
+            if target == default and not format_default:
                 # The user selected custom before a first normal start. Let
                 # Qembian initialize the default drive from its own UDA.
-                if active.exists():
+                if present:
                     active.rename(swap)
                 return False
-            _format(swap, mb)
+            _format(swap, default_mb if target == default else mb)
             os.link(swap, target)
             created = True
         else:
             os.link(target, swap)
             created = False
-        os.replace(swap, active)
+        if present:
+            os.replace(swap, active)
+        else:
+            # Never replace a first drive published by another process.
+            try:
+                os.link(swap, active)
+            except FileExistsError:
+                if created and target.samefile(swap):
+                    target.unlink()
+                raise
         return created
 
 
@@ -91,19 +101,12 @@ def select_volumes(side, model, internal, external, *, external_only=False):
     fresh = False
     folder = side / 'drives'
     for kind, file, value, mb in requested:
-        created = _select(folder, file, value, mb)
+        # A blank E: can trigger a full-device format on first boot, even on
+        # 1 GiB phones. Initialize only new cards without a factory data layer.
+        format_card = kind == 'nvmem2' and not device.uda_image(profile, 'E')
+        created = _select(folder, file, value, mb, format_default=format_card)
         if kind == 'nvmem':
             fresh = created
-        elif (not value and mb >= 4096 and not (folder / file).exists()
-              and not device.uda_image(profile, 'E')):
-            # Belle's first-boot full format writes every sector of a blank
-            # 8 GiB card. Make just the FAT metadata on a sparse image instead.
-            # A link publishes the checked card without replacing a user's file.
-            folder.mkdir(exist_ok=True)
-            with tempfile.TemporaryDirectory(dir=folder) as temp:
-                swap = Path(temp) / file
-                _format(swap, mb)
-                os.link(swap, folder / file)
     return fresh
 
 

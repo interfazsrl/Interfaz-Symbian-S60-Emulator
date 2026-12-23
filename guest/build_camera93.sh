@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Build the N93 emulator camera DLL using the engine's local PDK or an FP1 SDK.
+# Build the native emulator camera DLL using the engine's local PDK or an FP1 SDK.
 set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
 SDK="${2:-${S60SDK:-$PWD/build/epocroot/epoc32}}"
@@ -14,6 +14,15 @@ export GIT_ALLOW_PROTOCOL=file
 . "$PWD/tools/clang/symbian-clang.sh"
 
 libs=(euser fbscli ws32 gdi bitgdi efsrv scppnwdl drtaeabi dfpaeabi)
+extra=()
+if [[ ${3:-} == gce ]]; then
+    libs+=(surfacemanager surfaceupdateclient)
+    extra+=(-DIFZ_CAMERA_GCE)
+elif [[ ${3:-} == rm55 ]]; then
+    extra+=(-DIFZ_CAMERA_RM55)
+    cat "$DEF" "$HERE/video93.def" > "$OBJ/camera93.def"
+    DEF="$OBJ/camera93.def"
+fi
 if [[ -f $SDK/include/variant/symbian_os_v9.2.hrh ]]; then
     SC_EXCEPTIONS=1 sc_cxxflags "$SDK" symbian_os_v9.2.hrh -D__DLL__
 else
@@ -43,7 +52,7 @@ fi
 ARCH=(--target=arm-none-eabi -march=armv5t -marm -mfloat-abi=soft)
 sc_cc "$OBJ/startup.o" src/khr/startup.s "${ARCH[@]}" -Wno-deprecated
 sc_cc "$OBJ/support.o" src/khr/support.c "${ARCH[@]}" -O2 -ffreestanding -fno-builtin -fno-pic
-sc_cc "$OBJ/camera93.o" "$HERE/camera93.cpp" "${SC_CXXFLAGS[@]}" -O2 -Wno-missing-exception-spec
+sc_cc "$OBJ/camera93.o" "$HERE/camera93.cpp" "${SC_CXXFLAGS[@]}" "${extra[@]}" -O2 -Wno-missing-exception-spec
 
 # The native camera engine imports ECAM by ordinal. Keep both constructor variants.
 awk 'BEGIN {print "ECAM { global:"} $2 == "@" { print $1 ";" } END {print "local: *; };"}' \

@@ -1,0 +1,150 @@
+"""Offline checks for the Symbian virtual-SIM runtime and packet-data helper."""
+from io import StringIO
+from pathlib import Path
+import sys
+from tempfile import TemporaryDirectory
+import threading
+from unittest import TestCase
+from unittest.mock import Mock, patch
+
+import studio_live
+from guest import access_point as ap, studio_net
+
+
+class AccessPointTests(TestCase):
+    def setUp(self):
+        self.home = Path(self.enterContext(TemporaryDirectory()))
+        self.side = self.home / 'sphone'
+        self.side.mkdir()
+        self.image = self.side / 'drives/nvmemory.img'
+        self.device = Mock()
+        self.instance = Mock()
+        self.instance.read.return_value = {'_dir': str(self.side), 'name': self.side.name}
+        self.instance.device_id.return_value = 'model'
+        self.instance.running.return_value = False
+        self.enterContext(patch.dict(sys.modules, device=self.device, instance=self.instance))
+
+    def test_existing_phone_data_is_not_formatted(self):
+        self.image.parent.mkdir()
+        self.image.write_bytes(b'personal data')
+        with patch.object(studio_live, 'prepare_agent', return_value=[]) as prepare:
+            self.assertEqual(ap.prepare(self.side, 'model', None), [])
+            prepare.assert_called_once_with(self.side, None, fresh=False)
+        self.device.drive_image.assert_not_called()
+        self.assertEqual(self.image.read_bytes(), b'personal data')
+
+    def test_first_boot_without_uda_installs_into_new_fat_volume(self):
+        self.device.uda_image.return_value = None
+        self.device.drive_sizes.return_value = {'nvmem': '64M'}
+        self.device.size_bytes.return_value = 64 << 20
+
+        def create(stage, size):
+            self.assertEqual(size, 64)
+            self.assertFalse(self.image.exists())
+            stage.write_bytes(b'fresh FAT')
+
+        with patch('studio_storage._format', create), patch.object(studio_live, 'prepare_agent') as prepare:
+            ap.prepare(self.side, 'model', None)
+            prepare.assert_called_once_with(self.side, None, fresh=True)
+        self.assertEqual(self.image.read_bytes(), b'fresh FAT')
+
+    def test_running_or_mismatched_phone_is_rejected(self):
+        with self.assertRaises(ValueError):
+            ap.prepare(self.side, 'different', None)
+        self.instance.running.return_value = True
+        with self.assertRaises(ValueError):
+            ap.prepare(self.side, 'model', None)
+        self.assertFalse(self.image.exists())
+
+    def test_sim_indications_are_for_the_current_boot_only(self):
+        phone = {'overrides': {'modem': {'sim_service_status': {'0x02': 3}}}}
+        profile = {'modem': {'indications': [
+            dict(channel=35, res=9, msg=239, data='05 06', after='09 C0')
+        ]}}
+        studio_net._sim_ready(phone, profile)
+        modem = phone['overrides']['modem']
+        self.assertEqual(modem['sim_service_status'], {'0x01': 1, '0x02': 3})
+        self.assertEqual([msg['data'] for msg in modem['indications']], ['05 01', '0D 0B 08 00 00'])
+        self.assertEqual(profile['modem']['indications'][0]['data'], '05 06')
+        studio_net._sim_ready(phone, phone['overrides'])
+        self.assertEqual(len(modem['indications']), 2)
+
+    def test_isc_connects_existing_packet_queues_only_on_older_boards(self):
+        source = (Path(__file__).resolve().parents[1] /
+                  'vendor/qembian/src/standins/_shared/iscpeer.inl').read_text(encoding='utf-8')
+        output = ap.isc_driver(source)
+        self.assertIn('case 6: // RIscApi::DataReceive', output)
+        self.assertIn('case 18: // RIscApi::DataSend', output)
+        self.assertIn('case 34: // RIscApi::DataReceiveCancel', output)
+        self.assertIn('case 36: // RIscApi::NotifyFlowControlStatusCancel', output)
+        self.assertEqual(output.count('TryDeliverData();'), source.count('TryDeliverData();') + 1)
+        self.assertIn('m[12] = 0x6c;', output)
+        with self.assertRaises(ValueError):
+            ap.isc_driver('unrecognized modem')
+        with patch.dict(sys.modules, studio_icons=Mock()):
+            self.device.load.return_value = {'standins': [{'name': 'other'}]}
+            self.assertIsNone(ap.access_rom('sphone', 'model', self.home, None))
+
+    def test_3250_offline_display_cache_tracks_both_sources(self):
+        model = 'nokia-3250-rm38@variant'
+        self.instance.device_id.return_value = model
+        self.device.ROOT = self.home
+        self.device.load.return_value = {'standins': [{'name': 'iscdriver'}]}
+        self.device.build_dir.return_value = self.home
+        lcd = self.home / 'models/nokia-3250-rm38/lcd3250.cpp'
+        build = self.home / 'build3250.py'
+        for path in (lcd, build, self.home / 'src/standins/_shared/iscpeer.inl',
+                     self.home / 'hybrid.img', self.home / 'kernel-side.img'):
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(b'original')
+
+        def compose(*args):
+            (args[3] / 'result/modem.img').write_bytes(b'runtime')
+
+        def runtime():
+            return ap.access_rom('sphone', model, self.home, compose)
+
+        with patch.dict(sys.modules, studio_icons=Mock()), patch.object(ap, '_build_modem') as compile_kernel:
+            original = runtime()
+            self.assertEqual(original, runtime())
+            lcd.write_bytes(b'new rotation')
+            updated = runtime()
+            self.assertNotEqual(updated, original)
+            build.write_bytes(b'new driver')
+            self.assertNotEqual(updated, runtime())
+            self.assertEqual(compile_kernel.call_count, 3)
+
+    def test_service_waits_for_guest_result_and_never_runs_http_test(self):
+        client = Mock()
+        client.call.side_effect = [
+            {'ok': True, 'state': 'idle', 'power': 'on', 'agent': True},
+            {'ok': True, 'items': [{'name': 'Home screen'}]},
+            {'ok': True}, {'ok': True, 'last': 7}, {'ok': True, 'pid': 'a'},
+            {'ok': True, 'last': 9, 'events': [{'pid': 'b', 'reason': -1}, {'pid': 'a', 'reason': 0}]},
+            {'ok': True},
+        ]
+        with patch.object(ap, '_tools', return_value=self.home), patch.object(studio_live, 'notify') as notify:
+            ap.service(client, self.side, 'nokia-e72-rm530@variant', threading.Event(), StringIO(), None)
+        requests = [item.args[0] for item in client.call.call_args_list]
+        self.assertEqual(Path(requests[2]['local']).name, 'ifzsnap.exe')
+        self.assertEqual(requests[4]['args'], [requests[2]['remote']])
+        self.assertNotIn('--test', str(requests))
+        self.assertEqual(requests[6]['cmd'], 'rm')
+        self.assertEqual(requests[6]['args'], [requests[2]['remote']])
+        self.assertIn('Interfaz Internet', notify.call_args.args[1])
+
+    def test_shutdown_skips_access_point_setup(self):
+        done = threading.Event()
+        done.set()
+        with patch.object(ap, '_tools') as tools:
+            ap.service(None, self.side, 'nokia-n93-rm55@variant', done, None, None)
+            tools.assert_not_called()
+
+    def test_s60_30_short_message_response(self):
+        source = (Path(__file__).resolve().parents[1] /
+                  'vendor/qembian/src/standins/_shared/iscpeer.inl').read_text(encoding='utf-8')
+        driver = ap._sym91_smsp(ap.isc_driver(source))
+        self.assertIn('q.iData[9] == 0xbd && q.iData[11] == 0x24', driver)
+        self.assertIn('q.iLen = 52;', driver)
+        with self.assertRaises(ValueError):
+            ap._sym91_smsp('unrecognized modem')

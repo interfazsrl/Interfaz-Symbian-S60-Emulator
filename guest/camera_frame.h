@@ -32,6 +32,14 @@ static bool ifz_read_frame(void)
     if (!path || !*path) {
         return false;
     }
+    /* A request must reach the host even before the first frame exists. */
+    const char *request = getenv("IFZ_CAMERA_REQUEST");
+    if (request && *request) {
+        int marker = open(request, O_CREAT | O_WRONLY | O_CLOEXEC | O_NOFOLLOW, 0600);
+        if (marker >= 0) {
+            close(marker);
+        }
+    }
     fd = open(path, O_RDONLY | O_NONBLOCK | O_CLOEXEC | O_NOFOLLOW);
     if (fd < 0) {
         return false;
@@ -54,6 +62,15 @@ static bool ifz_read_frame(void)
         }
     }
     close(fd);
+    if (used == sizeof(ifz_rgb)) {
+        const char *receipt = getenv("IFZ_CAMERA_RECEIPT");
+        if (receipt && *receipt) {
+            int ack = open(receipt, O_CREAT | O_WRONLY | O_CLOEXEC | O_NOFOLLOW, 0600);
+            if (ack >= 0) {
+                close(ack);
+            }
+        }
+    }
     return used == sizeof(ifz_rgb);
 }
 

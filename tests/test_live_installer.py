@@ -1,3 +1,4 @@
+from io import StringIO
 from pathlib import Path
 from unittest import TestCase
 from unittest.mock import Mock, patch
@@ -18,6 +19,24 @@ class LiveInstaller(TestCase):
         self.stop.is_set.return_value = False
         self.stop.wait.return_value = False
         self.notice = self.enterContext(patch('studio_live.notify'))
+
+    def test_808_bluetooth_prevents_idle_lock_without_forcing_an_unlock(self):
+        online = dict(ok=True, agent={'version': 7}, power='on', state='booting')
+        for enabled in (True, False):
+            with self.subTest(enabled=enabled):
+                requests = []
+                statuses = iter([online, online, dict(online, agent=None), online])
+                def call(request, timeout):
+                    if request['op'] == 'status':
+                        return next(statuses)
+                    requests.append(request)
+                    return {'ok': True}
+                self.client.call.side_effect = call
+                self.stop.is_set.side_effect = [False] * 4 + [True]
+                studio_live.service(self.client, self.home, Mock(), self.stop,
+                                    StringIO(), bluetooth_808=enabled)
+                self.assertEqual(requests, [{'op': 'agent', 'cmd': 'keepawake',
+                                 'args': ['on']}] * (2 if enabled else 0))
 
     def test_interactive_flow(self):
         self.client.call.side_effect = [

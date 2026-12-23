@@ -320,7 +320,9 @@ class TestStudio(TestCase):
             self.w.key('f16',True);self.w.key('f16',False)
             self.w.view.setCurrentText('Keypad')
             self.assertEqual([x.args for x in worker.send.call_args_list],
-                [('key',k,d) for k in ('f13','f15','f16','f14') for d in (True,False)])
+                [('key',k,d) for k in ('f13','f15') for d in (True,False)] +
+                [('key','f15',True), ('key','f16',True), ('key','f16',False), ('key','f15',False),
+                 ('key','f14',True), ('key','f14',False)])
         finally:self.w.worker=None
 
     def test_light_file_dialog(self):
