@@ -56,7 +56,17 @@ def warm_engine(phones):
     return True
 
 
-def connect(cancelled=None):
+def connect(cancelled=None, *, required=0):
+    ssh = _connect(cancelled)
+    try:
+        machine.engine_disk.verify_space(ssh, machine.VM, required)
+    except Exception:
+        ssh.close()
+        raise
+    return ssh
+
+
+def _connect(cancelled):
     if _warmup and _warmup is not threading.current_thread():
         while _warmup.is_alive():
             if cancelled and cancelled():
@@ -531,7 +541,8 @@ class Runner(QThread):
                 self.success.emit(f'Firmware {self.version} imported. No emulated board for {self.model.code} yet.')
                 return
             self.message.emit('Starting local engine...')
-            with connect() as ssh:self.job(ssh)
+            required=sum(Path(path).stat().st_size for path,_ in self.pairs)
+            with connect(required=required) as ssh:self.job(ssh)
         except Exception as e:
             logging.exception('Session')
             self.failed.emit(str(e))

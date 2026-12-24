@@ -7,7 +7,11 @@
 3. Stay online and leave the window open until the build finishes. This can take a while. The build downloads several gigabytes and uses four virtual CPUs and 5 GiB of RAM. Optional WHPX acceleration can speed up the build.
 4. Open **Interfaz Symbian S60 Emulator**. Select a phone, choose **Import ROM** and supply the matching extracted firmware files used by Nokia Phoenix. The release includes no phone ROMs.
 
-The installer builds [Qembian](https://github.com/emgfc/qembian/tree/debcf0e8758983bef07d370a21ce4217b33b131b) inside a new Debian 13 virtual machine. The engine disk grows as needed up to 64 GiB. After setup the engine communicates with the app over local loopback port 29135. Phones start offline by default.
+The installer builds [Qembian](https://github.com/emgfc/qembian/tree/debcf0e8758983bef07d370a21ce4217b33b131b) inside a new Debian 13 virtual machine. After setup the engine communicates with the app over local loopback port 29135. Phones start offline by default.
+
+All phones share a sparse engine disk. The initial 128 GiB limit consumes host space as data is written. Smaller disks expand automatically on the next cold start. When less than 8 GiB remains after planned transfers, the next cold start adds 32 GiB.
+
+If a previous version reported `size mismatch in put!`, close all emulator windows, back up your installation and update the app while keeping its `.local` folder. Reopen the emulator and allow extra time for the first start. You can keep your imported firmware and phone data. If the host drive itself is full, free space on that drive first.
 
 Keep `.local` private. It contains installation-specific keys, the virtual machine and your phone data. Keep a backup before moving or replacing your installation. Running setup again leaves an installed engine in place.
 

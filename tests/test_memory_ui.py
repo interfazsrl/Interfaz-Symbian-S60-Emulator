@@ -116,6 +116,7 @@ class MemoryTest(TestCase):
             channel.exec_command.assert_called_once()
 
     def test_engine_uses_saved_allocation_and_has_default(self):
+        self.enterContext(patch.object(machine.engine_disk, 'prepare_disk'))
         (self.temp / 'work.qcow2').touch()
         self.enterContext(patch.object(machine, 'VM', self.temp))
         sock = self.enterContext(patch.object(machine.socket, 'socket'))

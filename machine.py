@@ -2,6 +2,7 @@
 from pathlib import Path
 import io, sys, os, subprocess as sp, socket, time, shlex
 import paramiko
+from studio import engine_disk
 ROOT=Path(__file__).resolve().parent
 VM=ROOT/'.local'/'vm'
 STAGING=VM.with_name('engine-setup')
@@ -52,7 +53,7 @@ def prepare(folder):
     iso.write(str(folder/'seed.iso'))
     iso.close()
     if not (folder/'work.qcow2').exists():
-        sp.run([Q/'qemu-img.exe','create','-f','qcow2','-b','debian.qcow2','-F','qcow2','work.qcow2','64G'],check=True,cwd=folder)
+        sp.run([Q/'qemu-img.exe','create','-f','qcow2','-b','debian.qcow2','-F','qcow2','work.qcow2',f'{engine_disk.INITIAL_GIB}G'],check=True,cwd=folder)
 
 def up():
     if not (VM/'work.qcow2').is_file():
@@ -60,6 +61,7 @@ def up():
     with socket.socket() as sock:
         if sock.connect_ex(('127.0.0.1',PORT))==0: return
     from studio.memory import ENGINE_DEFAULT,engine_mb
+    engine_disk.prepare_disk(VM,Q/'qemu-img.exe')
     launch(VM,engine_mb() or ENGINE_DEFAULT)
 
 def launch(folder,memory,*,provision=False):
