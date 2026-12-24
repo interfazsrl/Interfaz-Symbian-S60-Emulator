@@ -106,9 +106,13 @@ def execute(drive, operation, parts, records, staging, *, stats=None, conflict='
         raise ValueError('Invalid file conflict action.')
     if bool(records) != (operation != 'list'):
         raise ValueError('Invalid number of memory card items.')
-    staging = Path(staging)
-    if staging.is_symlink():
-        raise ValueError('Invalid file staging folder.')
+    # Phone Explorer lists a stopped drive without opening a transfer session.
+    if operation != 'list':
+        if staging is None:
+            raise ValueError('Missing file staging folder.')
+        staging = Path(staging)
+        if staging.is_symlink():
+            raise ValueError('Invalid file staging folder.')
 
     cache = {}
 

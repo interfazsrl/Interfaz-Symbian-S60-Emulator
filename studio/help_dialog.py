@@ -24,6 +24,11 @@ class AboutDialog(QDialog):
         body.addWidget(label('Interfaz Symbian S60 Emulator', 'title'), 0, Qt.AlignCenter)
         body.addWidget(label(f'Version {__version__}', 'version'), 0, Qt.AlignCenter)
         body.addWidget(label('Created by INTERFAZ SRL'), 0, Qt.AlignCenter)
+        from PySide6.QtCore import QUrl
+        from PySide6.QtGui import QDesktopServices
+        source = button('</>   Source code', lambda: QDesktopServices.openUrl(
+            QUrl('https://github.com/interfazsrl/Interfaz-Symbian-S60-Emulator')), 'subtle')
+        body.addWidget(source, 0, Qt.AlignCenter)
         body.addSpacing(14)
         close = button('Close', self.accept, 'primary')
         close.setFocusPolicy(Qt.StrongFocus)
@@ -38,7 +43,7 @@ TOPICS = (
          'It installs QEMU if needed. Allow 40 GiB of free space and stay online until setup finishes.'),
         ('Match the firmware', 'Open the emulator and select a phone. Download and extract the Nokia Phoenix firmware files for that product code. '
          'The emulator includes no ROMs.'),
-        ('Import the ROM', 'In the menu next to Start, select Import ROM. Click Choose files, select the extracted files and click Use selection. '
+        ('Import the ROM', 'Open the menu to the left of the phone name and choose Import ROM. Click Choose files, select the extracted files and click Use selection. '
          'Check the required files and version, then click Import ROM.'),
         ('Start Symbian', 'Click Start. The Nokia logo may stay on screen for several minutes during the first boot. '
          'Finish setup on the phone and click Stop when you are done.'),
@@ -54,26 +59,45 @@ TOPICS = (
     )),
     ('Controls', 'Use the phone', (
         ('Check performance', 'While the phone is running, the top-right counter shows new screen frames displayed per second. It can drop to zero on a static screen.'),
-        ('Navigate', 'Click the keypad or use the arrow keys to move. Press Enter to select, the number keys to type digits and Backspace to delete.'),
-        ('Open the menu', 'Press F8 for the Symbian menu. F5 and F7 activate the left and right softkeys. '
+        ('Keyboard mapping', 'Open Help > Keyboard shortcuts for this phone. Change assignments under Controls > Keyboard mapping.'),
+        ('Default navigation', 'Use the arrow keys to move. Press Enter to select, the number keys to type digits and Backspace to delete.'),
+        ('Default shortcuts', 'Press F8 for the Symbian menu. F5 and F7 activate the left and right softkeys. '
          'F2 starts a call and F3 ends it.'),
-        ('Activity log', 'Open Activity log from the menu. Use Ctrl+F to search. Select entries to copy them. '
+        ('Activity log', 'Open Developer Options > Activity log. Use Ctrl+F to search. Select entries to copy them. '
          'Each emulator window keeps its last 1,500 events in memory until you clear the log or exit.'),
         ('Hear phone sound', 'Sound uses the default host audio output. Select General in Symbian '
          'and check the volume in the app. First-edition phones and the 6600 support tones only. '
          'Playback is unavailable on the 6630 and N70.'),
         ('Rotate the view', 'Press Ctrl+R to turn right, Ctrl+Shift+R to turn left or Ctrl+0 to reset. '
          'Touch input and arrow keys follow the rotation.'),
-        ('Nokia 808 screen lock', 'A key in the status bar means the screen is locked. Press Ctrl+L or F13 to toggle the lock.'),
-        ('Change the slide or flip position', 'Choose a position below the phone. On sliders, F13 opens the media controls and F14 restores the keypad. '
+        ('Nokia 808 screen lock', 'A key in the status bar means the screen is locked. Press Ctrl+L to toggle the lock.'),
+        ('Change the slide or flip position', 'Choose a position below the phone. By default, F13 opens the media controls and F14 restores the keypad. '
          'On the N93, use F13 for Landscape, F14 for Open and F17 for Camera 90.'),
     )),
     ('Apps and themes', 'Install a package', (
         ('Start the phone once', 'Complete setup in Symbian. Transfer options depend on the phone model.'),
-        ('Install while running', 'When Add package becomes available in the menu, select one SIS or SISX file. '
-         'Confirm the transfer and follow the installation prompts on the virtual phone.'),
-        ('Or copy to the card', r'Stop the phone and choose Add package to copy SIS, SISX, JAR or JAD files to E:\Install. '
+        ('Choose an app', 'Open Files > Install package and choose a SIS or SISX file. Select Run the package to launch a supported app after installation.'),
+        ('Test several phones', 'Check Also install this package on more devices and select the target profiles. Click Install and confirm each native installer prompt on the phone.'),
+        ('Or copy to the card', r'Stop the phone and use Copy to E:\Install for SIS, SISX, JAR or JAD files. '
          'Start the phone and open the file in Symbian File manager. Java packages require Java support in the firmware.'),
+    )),
+    ('Files', 'Transfer and edit files', (
+        ('File explorer', 'Open Files > File explorer and double-click a drive. Use Up at its root to return to the drive list.'),
+        ('Drives', 'C is phone memory and E is storage or a memory card. A running phone may also expose D (temporary), Y and Z (ROM). Y and Z are read-only.'),
+        ('Memory card', 'On older phones, stop the phone before opening E. Use Upload, Download or drag and drop to transfer files.'),
+        ('Edit text', 'Select a UTF-8 or UTF-16 text file up to 1 MB. Save writes your changes to the phone.'),
+    )),
+    ('Testing', 'Profile and record a session', (
+        ('Choose a folder', 'Use File > New project to create or choose a folder for recordings and exports. Switch folders in Edit > Manage projects.'),
+        ('Game Profiler', 'Open the profiler and click Reset before a test. Charts measure new display frames delivered to the emulator window. Static scenes may show zero FPS. Select a process for app CPU and RAM where available.'),
+        ('Find slow frames', 'P99 and 1% low use the last minute of frame intervals. The slow frame count and peak RAM cover the session since Reset. Export CSV saves one row per sample.'),
+        ('Session Recorder', 'Select tracks and click Start, then Stop. Screen recording creates an AVI. Audio alone creates a WAV. Input and sensor events use JSON Lines.'),
+        ('Overlays', 'Touch marks the point of contact while pressed. Accelerometer adds a small gravity indicator.'),
+    )),
+    ('Developer tools', 'Inspect a running phone', (
+        ('Live Debugger', 'Under Developer Options, inspect serial messages or read CPU registers. Pause on panic stops the phone after a new thread panic is reported. Freeze log only holds the displayed messages.'),
+        ('Network Inspector', 'Open the inspector to collect virtual SIM endpoints and traffic counts for this phone. Close it to stop collection.'),
+        ('Compare phones', 'Open View > Live stats or View > Network monitor to compare all open phones.'),
     )),
     ('Resources', 'Control phone resources', (
         ('Choose a profile', 'Open Resources. Original restores the default performance settings. Performance raises CPU priority '
@@ -91,8 +115,6 @@ TOPICS = (
          'Reopen the emulator to apply engine RAM changes.'),
         ('Choose storage', 'In Storage, select the internal and card capacities in MB. '
          'Each capacity has its own files. Select an earlier capacity to return to its files.'),
-        ('Browse the card', 'With the phone stopped, choose Memory card to browse drive E. Use New folder, Upload and Download, '
-         'or drag files and folders between the window and File Explorer.'),
     )),
     ('Skin editor', 'Design a phone skin', (
         ('Choose a front photo', 'Open Skin in the menu. Use Photo library or Choose front photo. Select Original in the library for a source photo. '
@@ -105,8 +127,8 @@ TOPICS = (
         ('Save the skin', 'Click Save to keep the skin on this PC. Choose Export to save the photo and the key map together in a file.'),
     )),
     ('Internet', 'Use mobile data', (
-        ('Operator name', 'With the phone stopped, choose Operator to set the virtual SIM name for all profiles.'),
-        ('Insert the virtual SIM', 'Stop the phone. Enable Internet (virtual SIM) in the menu and start it again. '
+        ('Operator name', 'With the phone stopped, choose Hardware > Operator to set the virtual SIM name for all profiles.'),
+        ('Insert the virtual SIM', 'Stop the phone. Enable Hardware > Internet (virtual SIM) and start it again. '
          'This setting applies to supported phones. No physical SIM or Wi-Fi password is needed.'),
         ('Go online', 'If the phone shows Offline, press F4 briefly, choose General and accept the network prompt.'),
         ('S60 3rd Edition and later', 'Wait for setup, then choose Interfaz Internet when an app asks for a connection. '
@@ -121,7 +143,7 @@ TOPICS = (
          'To disconnect, stop the phone and turn off Internet (virtual SIM).'),
     )),
     ('Bluetooth', 'Find devices and send files', (
-        ('Enable the controller', 'Stop the phone and check Bluetooth in the emulator menu. '
+        ('Enable the controller', 'Stop the phone and check Hardware > Bluetooth. '
          'Start the phone and switch Bluetooth on in Symbian. Set a name when prompted.'),
         ('Find nearby devices', 'Turn on host Bluetooth. Make the device discoverable and search in Symbian. '
          'Only Bluetooth Classic devices appear.'),
@@ -147,7 +169,7 @@ TOPICS = (
         ('Record on N93', 'Open Options to switch between image and video modes. In video mode, press the center key '
          'to record, then choose Stop. Clips use Motion JPEG without sound. The MMS size limit can shorten a clip. '
          'If the phone cannot play it, copy the file to your PC.'),
-        ('Disconnect', 'Leave the viewfinder or click Stop camera. Turn off Automatic camera access in the menu '
+        ('Disconnect', 'Leave the viewfinder or click Stop camera. Turn off Hardware > Automatic camera access '
          'to require Connect to phone for each manual session. Preview only keeps video on the PC.'),
         ('Copy a photo', r'On phones that support transfers, stop the phone and open Host camera. Use Capture photo or Choose JPEG, '
          r'then click Send to phone to copy the image to E:\Images.'),

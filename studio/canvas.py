@@ -1,4 +1,5 @@
 from .skins import *
+from .design import night
 from PySide6.QtWidgets import QWidget, QLabel
 from PySide6.QtCore import Signal
 from PySide6.QtGui import QRadialGradient,QTransform
@@ -155,7 +156,7 @@ class Face(QWidget):
         return [[min(1.,max(0.,v)) for v in pair] for pair in shifted]
     def draw_background(self,p,geometry):
         grd=QRadialGradient(self.width()/2,self.height()*.48,max(self.height(),self.width())*.76)
-        grd.setColorAt(0,QColor('#fffcf8'));grd.setColorAt(1,QColor('#e6e3df'))
+        grd.setColorAt(0,QColor('#383940' if night() else '#fffcf8'));grd.setColorAt(1,QColor('#18191d' if night() else '#e6e3df'))
         p.fillRect(self.rect().adjusted(0,0,1,1),grd)
         if not self.image.isNull():self.draw_image(p,geometry,self.image)
     def paintEvent(self,e):
@@ -163,7 +164,7 @@ class Face(QWidget):
         # One viewport-sized layer, even at maximum zoom. Skin edits, panning,
         # rotation and moving to another DPI all change the cache key.
         g=self.geom();dpr=self.devicePixelRatioF()
-        key=(self.image.cacheKey(),self.size(),g,self.quarters(),dpr)
+        key=(self.image.cacheKey(),self.size(),g,self.quarters(),dpr,night())
         hints=QPainter.Antialiasing|QPainter.SmoothPixmapTransform
         if self._background_key!=key:
             layer=QImage(math.ceil(self.width()*dpr),math.ceil(self.height()*dpr),QImage.Format_RGB32)

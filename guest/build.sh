@@ -16,7 +16,7 @@ libs=(euser efsrv apgrfx apparc scppnwdl drtaeabi dfpaeabi)
 case "$mode" in
     agent) libs+=(ws32 avkon viewcli) ;;
     gravity) libs+=(centralrepository); SC_EXCEPTIONS=1 ;;
-    opener|probe) ;;
+    opener|probe|fileops) ;;
     *) sc_die "Unknown phone helper: $mode" ;;
 esac
 
@@ -73,6 +73,8 @@ else
         build_helper ifzstats "$HERE/resource_probe.cpp" 0xe0a70223
     elif [[ $mode == gravity ]]; then
         build_helper ifzgravity "$HERE/gravity.cpp" 0xe0a70224 --caps ReadDeviceData
+    elif [[ $mode == fileops ]]; then
+        build_helper ifzfiles "$HERE/file_ops.cpp" 0xe0a70226 --caps ReadUserData+WriteUserData
     else
         build_helper ifzopen "$HERE/open_package.cpp" 0xe0a70221
     fi

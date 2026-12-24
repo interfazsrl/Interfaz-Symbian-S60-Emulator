@@ -63,6 +63,7 @@ class LibraryTests(TestCase):
         with TemporaryDirectory() as root, patch('studio.devices.DATA', Path(root)), \
                 patch('studio.library.PHOTOS', Path(root) / 'no-photos'):
             w = Studio()
+            w.list.setCurrentRow(PHONES.index(DEFAULT_PHONE))
             self.addCleanup(w.close)
             w.skin.trigger()
             self.assertTrue(w.editor.has_photo)
@@ -97,6 +98,7 @@ class LibraryTests(TestCase):
         with TemporaryDirectory() as root, patch('studio.devices.DATA', Path(root)), \
                 patch('studio.library.PHOTOS', Path(root)):
             w = Studio()
+            w.list.setCurrentRow(PHONES.index(DEFAULT_PHONE))
             self.addCleanup(w.close)
             w.view.setCurrentText('Media')
             face = w.face
@@ -114,6 +116,7 @@ class LibraryTests(TestCase):
         path=BUNDLED_SKINS/'N95-8GB-media.png'
         with TemporaryDirectory() as root,patch('studio.devices.DATA',Path(root)):
             w=Studio()
+            w.list.setCurrentRow(PHONES.index(DEFAULT_PHONE))
             self.addCleanup(w.close)
             w.skin.trigger()
             w.editor.install_photo(path)

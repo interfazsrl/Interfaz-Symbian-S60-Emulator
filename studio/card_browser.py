@@ -1,4 +1,4 @@
-"""Explorer-style file operations on a stopped phone's E: volume."""
+"""Shared file browser, transfers and navigation for phone drives."""
 from pathlib import Path
 from datetime import datetime, timezone
 import tempfile
@@ -124,6 +124,7 @@ class CardBrowser(QDialog):
         self.setWindowTitle('Memory card')
         self.setAcceptDrops(True)
         self.phone = phone
+        self.drive = 'E'
         self.job = None
         self.closing = False
         self.parts = []
@@ -139,7 +140,7 @@ class CardBrowser(QDialog):
         head = QHBoxLayout()
         head.addWidget(label(phone.display_name, 'title'))
         head.addStretch()
-        capacity = storage_mb(phone)[1] or storage_layout(phone)[1].default
+        capacity = storage_mb(phone)[1] or getattr(storage_layout(phone)[1], 'default', 0)
         self.capacity = capacity
         self.space = label(f'MEMORY CARD    /    {capacity} MB', 'kicker')
         head.addWidget(self.space)
@@ -147,7 +148,7 @@ class CardBrowser(QDialog):
         nav = QHBoxLayout()
         self.back = button('Back', lambda: self.history(-1))
         self.forward = button('Forward', lambda: self.history(1))
-        self.up = button('Up', lambda: self.start('list', parts=self.parts[:-1]))
+        self.up = button('Up', self.go_up)
         self.up.setToolTip('Open the parent folder (Alt+Up)')
         self.address = QLineEdit()
         self.address.setAccessibleName('Current folder')
@@ -228,14 +229,21 @@ class CardBrowser(QDialog):
 
     def go_to_path(self):
         path = self.address.text().strip().replace('/', '\\')
-        if path[:2].lower() == 'e:':
+        if path[:2].upper() == self.drive + ':':
             path = path[2:]
         self.start('list', parts=[s for s in path.split('\\') if s])
 
     def history(self, step):
         stack = self.back_stack if step < 0 else self.forward_stack
         if stack:
-            self.start('list', parts=stack[-1], history=step)
+            drive, parts = stack[-1]
+            self.start('list', drive=drive, parts=parts, history=step)
+
+    def go_up(self):
+        self.start('list', parts=self.parts[:-1])
+
+    def current_path(self):
+        return self.drive + ':\\' + '\\'.join(self.parts) if self.drive else 'Drives'
 
     def open_item(self, item, column):
         if item.data(0, Qt.UserRole):
@@ -275,17 +283,20 @@ class CardBrowser(QDialog):
             return
         prompt = QMessageBox(self)
         prompt.setIcon(QMessageBox.Warning)
-        prompt.setWindowTitle('Delete from memory card')
+        prompt.setWindowTitle('Delete from ' + self.drive + ':')
         prompt.setTextFormat(Qt.PlainText)
         target = f'"{names[0]}"' if len(names) == 1 else f'{len(names)} selected items'
         prompt.setText(f'Permanently delete {target} from {self.address.text()}?')
-        prompt.setInformativeText('This includes all files and subfolders. The Recycle Bin is not available on the virtual card.')
+        prompt.setInformativeText('This includes all files and subfolders.')
         prompt.setDetailedText('\n'.join(names))
         delete = prompt.addButton('Delete', QMessageBox.DestructiveRole)
         prompt.setDefaultButton(prompt.addButton(QMessageBox.Cancel))
         prompt.exec()
         if prompt.clickedButton() is delete:
             self.start('delete', names)
+
+    def can_change(self):
+        return True
 
     def context_menu(self, point):
         if self.job or not self.ready:
@@ -295,13 +306,13 @@ class CardBrowser(QDialog):
         if len(items) == 1 and items[0].data(0, Qt.UserRole):
             menu.addAction('Open', lambda: self.open_item(items[0],0))
             menu.addSeparator()
-        menu.addAction('Cut\tCtrl+X', self.cut_items).setEnabled(bool(items))
+        menu.addAction('Cut\tCtrl+X', self.cut_items).setEnabled(bool(items) and self.can_change())
         menu.addAction('Copy\tCtrl+C', lambda: self.export_selection('copy')).setEnabled(bool(items))
-        menu.addAction('Paste\tCtrl+V', self.paste).setEnabled(bool(self.cut or self.clipboard_paths()))
-        menu.addAction('Rename\tF2', self.rename_item).setEnabled(len(items)==1)
-        menu.addAction('Delete\tDel', self.delete_items).setEnabled(bool(items))
+        menu.addAction('Paste\tCtrl+V', self.paste).setEnabled(self.upload.isEnabled() and bool(self.cut or self.clipboard_paths()))
+        menu.addAction('Rename\tF2', self.rename_item).setEnabled(len(items)==1 and self.can_change())
+        menu.addAction('Delete\tDel', self.delete_items).setEnabled(bool(items) and self.can_change())
         menu.addSeparator()
-        menu.addAction('New folder\tCtrl+Shift+N', self.new_folder)
+        menu.addAction('New folder\tCtrl+Shift+N', self.mkdir.click).setEnabled(self.mkdir.isEnabled())
         menu.addAction('Select all\tCtrl+A', self.files.selectAll)
         menu.addAction('Refresh\tF5', self.refresh.click)
         menu.exec(self.files.viewport().mapToGlobal(point))
@@ -312,12 +323,12 @@ class CardBrowser(QDialog):
             key = event.key()
             if event.modifiers()==Qt.ControlModifier:
                 if key==Qt.Key_C:self.export_selection('copy');return True
-                if key==Qt.Key_X:self.cut_items();return True
-                if key==Qt.Key_V:self.paste();return True
+                if key==Qt.Key_X and self.can_change():self.cut_items();return True
+                if key==Qt.Key_V and self.upload.isEnabled():self.paste();return True
             if event.modifiers()==Qt.NoModifier:
                 if key==Qt.Key_Backspace:self.up.click();return True
-                if key==Qt.Key_Delete:self.delete_items();return True
-                if key==Qt.Key_F2:self.rename_item();return True
+                if key==Qt.Key_Delete and self.can_change():self.delete_items();return True
+                if key==Qt.Key_F2 and self.can_change():self.rename_item();return True
                 if key==Qt.Key_Escape and self.cut:
                     self.cut=None
                     self.status.setText('Move cancelled.')
@@ -335,7 +346,7 @@ class CardBrowser(QDialog):
         if self.names():
             self.cut = (list(self.parts),self.names())
             QApplication.clipboard().dataChanged.connect(self.cancel_cut,Qt.SingleShotConnection)
-            self.status.setText('Choose another card folder and press Ctrl+V to move. Esc cancels.')
+            self.status.setText('Press Ctrl+V in another folder to move. Esc cancels.')
 
     def cancel_cut(self):
         self.cut = None
@@ -360,7 +371,7 @@ class CardBrowser(QDialog):
         try:
             dest = tempfile.mkdtemp(prefix='Interfaz-Card-')
         except OSError as exc:
-            QMessageBox.warning(self, 'Memory card', str(exc))
+            QMessageBox.warning(self, self.windowTitle(), str(exc))
             return
         self.start('export', self.names(), dest, purpose=purpose)
 
@@ -370,7 +381,7 @@ class CardBrowser(QDialog):
         if job.purpose=='copy':
             self.cancel_cut()
             QApplication.clipboard().setMimeData(mime)
-            self.status.setText('Copied. Press Ctrl+V in Explorer or another card folder.')
+            self.status.setText('Copied. Press Ctrl+V to paste.')
             return
         if not QApplication.mouseButtons() & Qt.LeftButton:
             self.status.setText('Drag cancelled. Hold the mouse button until the copy cursor appears.')
@@ -433,10 +444,15 @@ class CardBrowser(QDialog):
         finally:
             job.answered.set()
 
-    def start(self, op, paths=(), destination=None, *, parts=None, history=0, purpose=''):
+    def make_job(self, drive, *args):
+        return CardJob(*args)
+
+    def start(self, op, paths=(), destination=None, *, drive=None, parts=None, history=0, purpose=''):
         if self.job is not None:
             return
-        self.job = CardJob(self.phone, op, self.parts if parts is None else parts, paths, destination)
+        drive = self.drive if drive is None else drive
+        self.job = self.make_job(drive, self.phone, op, self.parts if parts is None else parts, paths, destination)
+        self.job.drive = drive
         self.job.history = history
         self.job.purpose = purpose
         self.job.ask_user = True
@@ -456,30 +472,41 @@ class CardBrowser(QDialog):
             super().reject()
             return
         if job.error:
-            self.address.setText('E:\\'+'\\'.join(self.parts))
+            self.address.setText(self.current_path())
             self.controls()
             self.status.setText('Could not complete the operation. Refresh to check the folder.')
-            QMessageBox.warning(self, 'Memory card', job.error)
+            QMessageBox.warning(self, self.windowTitle(), job.error)
             return
         if job.operation=='move':
             self.cancel_cut()
             self.start('list',purpose='moved')
             return
-        if self.ready and self.parts!=job.parts:
+        current = self.drive, self.parts
+        if self.ready and current != (job.drive, job.parts):
             if job.history==-1:
-                self.forward_stack.append(self.parts)
+                self.forward_stack.append(current)
                 self.back_stack.pop()
             else:
-                self.back_stack.append(self.parts)
+                self.back_stack.append(current)
                 if job.history==1:
                     self.forward_stack.pop()
                 else:
                     self.forward_stack.clear()
+        if self.drive != job.drive:
+            self.cancel_cut()
+        self.drive, self.parts = job.drive, job.parts
         self.ready = True
+        self.address.setText(self.current_path())
+        self.render_folder(job)
+        self.controls()
+        self.files.setFocus()
+        if job.purpose in ('copy','drag') and not job.stats.get('cancelled'):
+            self.deliver(job)
+
+    def render_folder(self, job):
         if isinstance(job.free, int):
-            self.space.setText(f'{readable(job.free)} free of {self.capacity} MB')
-        self.parts = job.parts
-        self.address.setText('E:\\' + '\\'.join(self.parts))
+            total = f' of {self.capacity} MB' if self.capacity else ''
+            self.space.setText(f'{readable(job.free)} free{total}')
         self.files.setSortingEnabled(False)
         self.files.clear()
         style = self.style()
@@ -490,7 +517,7 @@ class CardBrowser(QDialog):
         self.files.setSortingEnabled(True)
         count = len(job.result)
         summary = { 'export':'Download complete.', 'rename':'Item renamed.', 'delete':'Selection deleted.',
-                    'mkdir':'Folder created.' }.get(job.operation, '')
+                    'mkdir':'Folder created.', 'save':'File saved.' }.get(job.operation, '')
         if job.operation=='upload':
             summary = '    /    '.join(f'{job.stats.get(k,0)} {k}' for k in ('uploaded','replaced','skipped'))
         if job.purpose=='moved':
@@ -501,10 +528,6 @@ class CardBrowser(QDialog):
             summary = f"Download complete. Skipped {job.stats['skipped']} existing files."
         total = '1 item' if count == 1 else f'{count} items'
         self.status.setText(total + ('    /    ' + summary if summary else ''))
-        self.controls()
-        self.files.setFocus()
-        if job.purpose in ('copy','drag') and not job.stats.get('cancelled'):
-            self.deliver(job)
 
     def reject(self):
         if self.job is None:

@@ -72,11 +72,58 @@ QMenu::item {padding:6px 21px;}
 QListWidget#photos {background:#f4f2ee;border-radius:9px;padding:5px;border:1px solid #e6e3dd;}
 QFrame#rule{background:#e3e1dd;max-height:1px;}
 """
-def apply_style(app):
-    """Keep palette roles in sync with the light style, including unpolished child views."""
-    app.setStyle('Fusion')
+STYLE += """
+QMenuBar {background:#fffefa; border-bottom:1px solid #dedbd6; padding:3px 6px;}
+QMenuBar::item {background:transparent; padding:5px 12px; border-radius:5px;}
+QMenuBar::item:selected, QMenuBar::item:pressed {background:#ffe8de;color:#a2370e;}
+QMenu {padding:5px;}
+QMenu::item {padding:7px 30px 7px 24px; border-radius:4px;}
+QMenu::item:disabled {color:#928d86;}
+QMenu::separator {background:#dedbd6; margin:4px 8px; height:1px;}
+#phoneDrawer {background:#fffefa;border-right:1px solid #dedbd6;}
+#drawerItems {background:#fffefa;}
+#phoneDrawer QToolButton {text-align:left;background:transparent;border:0;border-radius:7px;padding:5px 12px;}
+#phoneDrawer #section {font:600 10pt "Segoe UI";}
+#phoneDrawer #command {color:#504943;}
+#phoneDrawer QToolButton:disabled {color:#928d86;}
+#phoneDrawer QToolButton:focus, #phoneDrawer QToolButton:hover:enabled {background:#f1eee9;}
+#phoneDrawer QToolButton#section:checked {background:#ffe8de;color:#a2370e;}
+QPlainTextEdit, QTextBrowser {background:#ffffff; border:1px solid #dedbd6; border-radius:6px; padding:6px;}
+QTabWidget::pane {border:1px solid #dedbd6;border-radius:6px;}
+QTabBar::tab {padding:8px 14px; background:transparent;}
+QTabBar::tab:selected {border-bottom:2px solid #FF4800;}
+"""
+
+def night():
+    from PySide6.QtWidgets import QApplication
+    app=QApplication.instance()
+    return bool(app and app.property('nightMode'))
+
+def theme_css(css, dark=None):
+    import re
+    if not (night() if dark is None else dark):return css
+    def replace(match):
+        prefix, value=match.groups()
+        color=QColor(value)
+        if value.lower() in ('#ff4800','#bf3600','transparent'):return match.group()
+        if prefix.strip().lower().startswith('color'):
+            value=('#ff9c73' if color.red()-color.blue()>54 else '#62d998' if color.green()-color.red()>45 else
+                   '#9b9ba0' if color.lightness()>=137 and color.lightness()<210 else
+                   '#c9c8c6' if 80<color.lightness()<137 else '#f4f3f2')
+        elif 'border' in prefix.lower():value='#47484c'
+        elif color.lightness()>200:
+            value=('#513023' if color.red()-color.blue()>23 else
+                   '#232428' if value.lower()=='#fffefa' else
+                   '#303137' if color.lightness()>248 else '#1d1e22' if color.lightness()>239 else '#393a41')
+        else:value='#494a52'
+        return prefix+value
+    return re.sub(r'((?:color|background(?:-color)?|border(?:-\w+)?)\s*:\s*(?:\d+px solid )?)(#[a-fA-F0-9]{6}\b|white\b)',replace,css)
+
+def apply_style(app,dark=False):
+    app.setProperty('nightMode',dark)
+    if app.style().objectName().lower()!='fusion':app.setStyle('Fusion')
     if hasattr(app.styleHints(),'setColorScheme'):
-        app.styleHints().setColorScheme(Qt.ColorScheme.Light)
+        app.styleHints().setColorScheme(Qt.ColorScheme.Dark if dark else Qt.ColorScheme.Light)
     palette=QPalette()
     for role,hexcode in {
         QPalette.Window:'#fffefa',QPalette.WindowText:'#252321',
@@ -89,8 +136,15 @@ def apply_style(app):
     }.items():palette.setColor(role,QColor(hexcode))
     for role in (QPalette.WindowText,QPalette.Text,QPalette.ButtonText):
         palette.setColor(QPalette.Disabled,role,QColor('#928d86'))
+    if dark:
+        for role in (QPalette.Base,QPalette.Window,QPalette.Button,QPalette.AlternateBase):
+            palette.setColor(role,QColor('#232428' if role==QPalette.Window else '#303137'))
+        for role in (QPalette.Text,QPalette.WindowText,QPalette.ButtonText):
+            palette.setColor(role,QColor('#f4f3f2'))
+        palette.setColor(QPalette.PlaceholderText,QColor('#acaab1'))
+        palette.setColor(QPalette.Link,QColor('#ff9c73'))
     app.setPalette(palette)
-    app.setStyleSheet(STYLE.replace('DOWN_ICON',(ROOT/'assets'/'down.xpm').as_posix()))
+    app.setStyleSheet(theme_css(STYLE).replace('DOWN_ICON',(ROOT/'assets'/'down.xpm').as_posix()))
 def label(s,role='small'):
     a=QLabel(s);a.setObjectName(role);a.setTextFormat(Qt.PlainText);return a
 def button(s,fn,role=''):
@@ -116,12 +170,13 @@ class PhoneItem(QStyledItemDelegate):
     def paint(self,p,opt,index):
         m=PHONES[index.row()];on=bool(opt.state & QStyle.State_Selected)
         hot=bool(opt.state & QStyle.State_MouseOver)
+        dark=night()
         p.save();p.setRenderHint(QPainter.Antialiasing)
         r=opt.rect.adjusted(0,1,-1,-1);p.setPen(Qt.NoPen)
         if on or hot:
-            p.setBrush(QColor('#ffe8de' if on else '#f1f0eb'));p.drawRoundedRect(r,8,8)
+            p.setBrush(QColor(('#513023' if on else '#35363c') if dark else ('#ffe8de' if on else '#f1f0eb')));p.drawRoundedRect(r,8,8)
         x,y=r.left()+12,r.center().y()
-        c=QColor('#ae3507' if on else '#6c6661')
+        c=QColor(('#ff9c73' if on else '#c6c5cc') if dark else ('#ae3507' if on else '#6c6661'))
         picture=index.data(Qt.DecorationRole)
         if picture and not picture.isNull():
             picture.paint(p,QRect(r.left()+2,y-23,38,46),Qt.AlignCenter)
@@ -134,7 +189,7 @@ class PhoneItem(QStyledItemDelegate):
             else:
                 for j in (5,8):
                     for i in (0,1,2):p.drawEllipse(QPointF(x+w/2+(i-1)*3,y+j),.85,.85)
-        p.setPen(QColor('#25221e'));p.setFont(QFont('Segoe UI',10,QFont.DemiBold))
+        p.setPen(opt.palette.windowText().color());p.setFont(QFont('Segoe UI',10,QFont.DemiBold))
         room=max(0,r.width()-42-(26 if m.state.is_file() else 6))
         p.drawText(x+30,y-1,p.fontMetrics().elidedText(m.title,Qt.ElideRight,room))
         p.setPen(c);p.setFont(QFont('Segoe UI',8))

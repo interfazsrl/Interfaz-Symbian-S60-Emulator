@@ -61,6 +61,7 @@ class TestInstallUI(TestCase):
         self.ask = self.enterContext(patch.object(QMessageBox, 'question', return_value=QMessageBox.Yes))
         self.warning = self.enterContext(patch.object(QMessageBox, 'warning'))
         self.w = Studio()
+        self.w.list.setCurrentRow(next(i for i, phone in enumerate(PHONES) if phone.code == 'RM-320'))
         self.addCleanup(self.w.close)
         self.addCleanup(setattr, self.w, 'worker', None)
         self.frame = QImage(240, 320, QImage.Format_RGB32)
@@ -72,6 +73,20 @@ class TestInstallUI(TestCase):
         session.frame.emit(self.frame)
         session.install_ready.emit(True)
         return session
+
+    def test_file_explorer_replaces_card_action_across_profiles(self):
+        window = self.w
+        cards = {'NHL-10', 'NHL-8', 'NEM-4', 'RH-29'}
+        for index, phone in enumerate(PHONES):
+            with self.subTest(phone=phone.code):
+                window.list.setCurrentRow(index)
+                self.assertEqual(window.explorer.isEnabled(),
+                                 bool(phone.engine and (not phone.legacy or phone.code in cards)))
+        for code, enabled in [('NHL-10', False), ('RM-807', True)]:
+            window.list.setCurrentRow(next(i for i, phone in enumerate(PHONES) if phone.code == code))
+            session = self.ready()
+            self.assertEqual(window.explorer.isEnabled(), enabled)
+            session.finished.emit()
 
     def test_n95_pose_and_native_panel_are_independent(self):
         w = self.w
@@ -251,7 +266,7 @@ class TestInstallUI(TestCase):
             self.assertFalse(other.bluetooth.isChecked())
             other.list.setCurrentRow(w.list.currentRow())
             self.assertFalse(other.start.isEnabled())
-            self.assertFalse(other.card.isEnabled())
+            self.assertFalse(other.explorer.isEnabled())
             other.close()
             self.assertIsNone(w.companion)
             self.assertTrue(w.ram.isEnabled())
@@ -282,7 +297,7 @@ class TestInstallUI(TestCase):
 
     def test_confirms_one_package_and_keeps_phone_running(self):
         session = self.ready()
-        self.w.package.trigger()
+        self.w.send_package()
         self.assertIn('*.sis *.sisx', self.picker.call_args.args[3])
         prompt = self.ask.call_args.args[2]
         for text in ('Game.SISX', 'Nokia N95 8GB', 'RM-320', 'Symbian installer'):
@@ -292,7 +307,7 @@ class TestInstallUI(TestCase):
         self.assertFalse(session.stopping)
         self.assertFalse(self.w.package.isEnabled())
         self.w.state()
-        self.w.package.trigger()
+        self.w.send_package()
         session.install.assert_called_once_with(Path('Game.SISX'))
         session.install_ready.emit(True)
         self.assertTrue(self.w.package.isEnabled())
@@ -300,9 +315,9 @@ class TestInstallUI(TestCase):
     def test_cancel_or_wrong_extension_sends_nothing(self):
         session = self.ready()
         self.ask.return_value = QMessageBox.Cancel
-        self.w.package.trigger()
+        self.w.send_package()
         self.picker.return_value = ('Other.jar', '')
-        self.w.package.trigger()
+        self.w.send_package()
         self.warning.assert_called_once()
         self.ask.assert_called_once()
         session.install.assert_not_called()
@@ -316,7 +331,7 @@ class TestInstallUI(TestCase):
             return QMessageBox.Yes
 
         self.ask.side_effect = disconnect
-        self.w.package.trigger()
+        self.w.send_package()
         session.install.assert_not_called()
         self.warning.assert_called_once()
         self.assertFalse(self.w.package.isEnabled())
@@ -329,7 +344,7 @@ class TestInstallUI(TestCase):
             return 'Game.sis', ''
 
         self.picker.side_effect = finish
-        self.w.package.trigger()
+        self.w.send_package()
         self.ask.assert_not_called()
         self.warning.assert_called_once()
         session.install.assert_not_called()
@@ -339,14 +354,14 @@ class TestInstallUI(TestCase):
         session = self.ready()
         self.picker.return_value = ('App.sis', '')
         session.install.side_effect = FileNotFoundError('App.sis is missing.')
-        self.w.package.trigger()
+        self.w.send_package()
         self.assertIn('App.sis is missing.', self.warning.call_args.args)
         self.assertFalse(session.stopping)
         self.assertTrue(self.w.package.isEnabled())
 
     def test_error_is_reported_without_ending_the_run(self):
         session = self.ready()
-        self.w.package.trigger()
+        self.w.send_package()
         session.install_ready.emit(False)
         session.install_error.emit('Could not send file.')
         self.assertIn('Could not send file.', self.warning.call_args.args)
@@ -359,7 +374,7 @@ class TestInstallUI(TestCase):
     def test_offline_picker_keeps_multiple_files_and_java(self):
         names = ['Game.sis', 'Game.sisx', 'App.jar', 'App.jad']
         with patch.object(QFileDialog, 'getOpenFileNames', return_value=(names, '')):
-            self.w.package.trigger()
+            self.w.send_package()
         self.assertEqual(self.w.worker.action, 'package')
         self.assertEqual(self.w.worker.pairs, [(Path(n), n) for n in names])
         self.assertFalse(self.w.package.isEnabled())

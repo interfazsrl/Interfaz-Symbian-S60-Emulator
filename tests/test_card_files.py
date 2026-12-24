@@ -42,6 +42,26 @@ class CardFiles(unittest.TestCase):
             self.assertIn(self.drive, run.call_args_list[0].args[0])
             self.assertEqual(run.call_args.kwargs['env']['LC_ALL'], 'C.UTF-8')
 
+    def test_listing_without_transfer_folder(self):
+        run = self.memory_card({('Data',): None, ('Data', 'game.txt'): b'test'})
+        stats = {}
+        root = execute(self.drive, 'list', [], [], None, stats=stats)
+        self.assertEqual(root, [dict(name='Data', dir=True, size=None)])
+        self.assertEqual(stats['free'], 1024)
+        self.assertEqual(execute(self.drive, 'list', ['Data'], [], None),
+                         [dict(name='game.txt', dir=False, size=4)])
+        run.assert_not_called()
+
+    def test_transfers_still_require_a_staging_folder(self):
+        with patch('studio_files._run') as run:
+            for operation in ('upload', 'download', 'export'):
+                with self.subTest(operation=operation), self.assertRaisesRegex(ValueError, 'staging folder'):
+                    record = dict(path=['game.txt'])
+                    if operation != 'export':
+                        record['id'] = '00000000'
+                    execute(self.drive, operation, [], [record], None, stats={})
+            run.assert_not_called()
+
     def test_listing_empty_folder_excludes_dots(self):
         with patch('studio_files._run', side_effect=[
                 '::/Sub/\n', 'SUB          <DIR>  2026-01-01   1:00\n',

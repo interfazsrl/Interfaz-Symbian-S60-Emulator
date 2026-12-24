@@ -31,7 +31,7 @@ When updating, keep your existing `.local` folder. The emulator prepares the new
 
 ## Internet in Symbian
 
-1. Stop the phone. Open the emulator menu and enable **Internet (virtual SIM)**. This preference applies to all supported profiles.
+1. Stop the phone. Open the phone menu and enable **Hardware > Internet (virtual SIM)**. This preference applies to all supported profiles.
 2. Start the phone. If it shows **Offline**, briefly press **F4**, choose **General** and confirm the network prompt.
 3. On S60 3rd Edition and later, wait for setup to finish. Select **Interfaz Internet** when an app asks for an access point. If an app was already showing an empty list, reopen it.
 4. On older phones, open **Settings > Connection > Access points**. Create a GPRS or packet data connection named **Interfaz Internet**. Enter `internet` as the access point name, choose **Normal** authentication and leave the username and password blank. On the N70 and 6630, you can also hold **0** on the home screen for three seconds and accept the setup prompt.
@@ -45,7 +45,7 @@ The virtual SIM routes mobile data through the PC. It does not require a physica
 
 ## Bluetooth
 
-1. With the phone stopped, enable **Bluetooth** in the emulator menu. This option is separate for each profile and starts off.
+1. With the phone stopped, enable **Hardware > Bluetooth**. This option is separate for each profile and starts off.
 2. Start the phone and switch on Bluetooth in Symbian. Give the phone a name. For incoming connections from another phone, set visibility to **Shown to all**.
 3. Use **Send > Via Bluetooth** in Symbian and choose **Interfaz PC**. In **Bluetooth files**, select a received file and choose **Save as**. Unsaved files are kept in the current window until you discard them or exit.
 4. To send a PC file to the phone, use **Bluetooth files > Send to phone**. Accept the request on the phone and check **Messaging > Inbox** or **E:\Received files** on the 808. The limit is 16 MB per file. If Object Push is unavailable, wait for the phone to finish starting its Bluetooth services and try again. The virtual PC can send to a hidden phone.
@@ -65,7 +65,11 @@ Pair physical devices on the host. Select a received file and choose **Forward t
 
 ## Activity log
 
-Open **Activity log** from the emulator menu. Each window keeps up to 1,500 events in memory. Use **Ctrl+F** to search and **Copy all** or **Copy selection** to copy entries.
+Open **Developer Options > Activity log**. Each window keeps up to 1,500 events in memory. Use **Ctrl+F** to search and **Copy all** or **Copy selection** to copy entries.
+
+## Updates
+
+Use **Help > Check for updates** in a portable installation. Stop all phones and close extra windows before confirming. The updater verifies the release archive, keeps `.local` in place and runs setup only if QEMU or the engine is missing. In a source checkout, it opens the release page instead of replacing your files.
 
 ## Sound
 

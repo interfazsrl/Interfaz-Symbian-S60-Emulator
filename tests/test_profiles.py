@@ -42,6 +42,7 @@ class Profiles(unittest.TestCase):
         self.assertGreater(window.add.mapTo(window,window.add.rect().topLeft()).y(),
                            window.list.mapTo(window,window.list.rect().bottomLeft()).y())
         window.search.setText('n95')
+        window.list.setCurrentRow(devices.PHONES.index(devices.DEFAULT_PHONE))
         original = window.phone
         dialog = profiles.ProfileDialog(window, original)
         self.assertEqual(dialog.base.currentData(), original.code)

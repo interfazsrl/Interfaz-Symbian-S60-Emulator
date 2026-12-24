@@ -145,6 +145,7 @@ class MemoryTest(TestCase):
             self.assertTrue(w.menu_button.isVisible())
             self.assertTrue(w.start.isVisible())
             self.assertFalse(w.menu_button.geometry().intersects(w.start.geometry()))
-            self.assertTrue({w.ram,w.rom,w.package,w.skin,w.card}.issubset(set(w.menu.actions())))
+            self.assertTrue({w.ram,w.rom,w.package,w.skin,w.explorer}.issubset(set(w.menu.actions())))
+            self.assertNotIn('Memory card', [action.text() for action in w.menu.actions()])
             if self.app.platformName() == 'windows':
                 self.assertGreaterEqual(w.detail.width(), w.detail.sizeHint().width())

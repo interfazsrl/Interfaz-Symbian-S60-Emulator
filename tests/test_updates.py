@@ -1,0 +1,177 @@
+"""Synthetic releases and disposable installs. No live download or launch."""
+import hashlib
+from io import BytesIO
+import json
+from pathlib import Path
+import subprocess
+from tempfile import TemporaryDirectory
+import threading
+from unittest import TestCase
+from unittest.mock import Mock, patch
+from zipfile import ZipFile, ZipInfo
+
+from PySide6.QtCore import Qt
+from PySide6.QtWidgets import QApplication, QMessageBox, QWidget
+
+from studio import updates, update_apply as apply
+
+
+VERSION = '9.10.2'
+NAME = f'Interfaz-Symbian-S60-Emulator-{VERSION}-win-x64.zip'
+URL = f'{updates.WEB}/download/v{VERSION}/{NAME}'
+
+
+def package(extra=None):
+    raw = BytesIO()
+    with ZipFile(raw, 'w') as archive:
+        for path in apply.REQUIRED | {'studio/new.py', 'assets/logo.png'}:
+            content = f"__version__ = '{VERSION}'" if path == 'studio/__init__.py' else 'new'
+            archive.writestr(apply.NAME + '/' + path, content)
+        if extra:
+            archive.writestr(extra, 'unsafe')
+    return raw.getvalue()
+
+
+def portable(root):
+    for path in apply.REQUIRED | {'.local/phone.dat', 'notes.txt', 'studio/custom.py'}:
+        file = root / path
+        file.parent.mkdir(parents=True, exist_ok=True)
+        file.write_text('old')
+
+
+class UpdateTests(TestCase):
+    def setUp(self):
+        self.root = Path(self.enterContext(TemporaryDirectory())).resolve()
+        portable(self.root)
+
+    def test_numeric_version_and_release_asset_origin(self):
+        manifest = dict(tag_name='v' + VERSION, assets=[
+            dict(name=NAME, browser_download_url=URL, size=8192),
+            dict(name=NAME + '.sha256', browser_download_url=URL + '.sha256')])
+        def response():
+            return BytesIO(json.dumps(manifest).encode())
+        with (patch.object(updates, 'fetch', side_effect=lambda url: response()),
+              patch.object(updates, '__version__', '9.9.9')):
+            self.assertEqual(updates.latest().version, VERSION)
+            manifest['assets'][0]['browser_download_url'] = 'https://other.invalid/file.zip'
+            with self.assertRaises(ValueError):
+                updates.latest()
+            manifest['tag_name'] = 'v9.9.9'
+            self.assertIsNone(updates.latest())
+        for url in ('http://github.com/x', 'https://github.com@other.invalid/x', 'https://other.invalid/'):
+            with self.assertRaises(ValueError):
+                updates.GitHubRedirect().redirect_request(None, None, 302, '', {}, url)
+
+    def stage(self, source, broken=False):
+        sha = hashlib.sha256(source).hexdigest()
+        checksum = f'{sha}  {NAME}\n'.encode()
+        release = updates.Release(VERSION, URL, len(source), 'sha256:' + sha)
+        if broken:
+            source = b'x' + source[1:]
+        with patch.object(updates, 'fetch', side_effect=[BytesIO(checksum), BytesIO(source)]):
+            return updates.download(self.root, release, threading.Event(), Mock())
+
+    def test_reject_altered_download_symlink_and_unsafe_paths(self):
+        with self.assertRaises(ValueError):
+            self.stage(package(), broken=True)
+        link = ZipInfo(apply.NAME + '/studio/link.py')
+        link.external_attr = 0o120777 << 16
+        self.assertFalse(apply.allowed(['assets', 'x\\foo']))
+        for extra in ('../app.py', '.local/phone.dat', 'assets/../app.py', 'assets/x:ads',
+                      'runtime/.env', 'new.exe', link):
+            with self.subTest(extra=extra), self.assertRaises(ValueError):
+                self.stage(package(apply.NAME + '/' + extra if isinstance(extra, str) else extra))
+        self.assertFalse(list(self.root.glob(apply.STAGE_PREFIX + '*')))
+
+    def test_upgrade_preserves_other_files_and_engine(self):
+        stage = self.stage(package())
+        self.assertEqual((self.root / 'app.py').read_text(), 'old')
+        check = Mock()
+        apply.install(stage, check)
+        check.assert_called_once_with(self.root)
+        self.assertEqual((self.root / 'app.py').read_text(), 'new')
+        for path in ('.local/phone.dat', 'notes.txt', 'studio/custom.py'):
+            self.assertEqual((self.root / path).read_text(), 'old')
+        with patch.object(subprocess, 'run', return_value=Mock(returncode=0)) as run:
+            apply.verify_install(self.root)
+            self.assertEqual(run.call_count, 1)
+            run.return_value.returncode = 12
+            apply.verify_install(self.root)
+            self.assertEqual(run.call_args.args[0][-1], 'setup_engine.py')
+
+    def test_failed_upgrade_restores_previous_version(self):
+        stage = self.stage(package())
+        with self.assertRaises(OSError):
+            apply.install(stage, Mock(side_effect=OSError('probe failed')))
+        for path in apply.REQUIRED:
+            self.assertEqual((self.root / path).read_text(), 'old')
+        self.assertFalse((self.root / 'studio/new.py').exists())
+        (self.root / '.git').mkdir()
+        with self.assertRaises(ValueError):
+            apply.install(stage, Mock())
+
+    def test_only_accepted_close_grants_permission_to_replace_files(self):
+        stage = self.stage(package())
+        host = Mock()
+        with patch.object(subprocess, 'Popen') as launch:
+            pipe = launch.return_value.stdin.__enter__.return_value
+            host.close.return_value = False
+            self.assertFalse(updates.handoff(host, stage))
+            pipe.write.assert_not_called()
+            host.close.return_value = True
+            self.assertTrue(updates.handoff(host, stage))
+            pipe.write.assert_called_once_with(b'install\n')
+
+
+class UpdateDialogTests(TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.app = QApplication.instance() or QApplication([])
+
+    def setUp(self):
+        self.host = QWidget()
+        self.host.worker = None
+        self.host.windows = {self.host}
+        self.dialog = updates.UpdateDialog(self.host)
+        self.dialog.setAttribute(Qt.WA_DontShowOnScreen)
+        self.addCleanup(self.host.close)
+        self.addCleanup(self.dialog.close)
+        self.release = updates.Release(VERSION, URL, 8192, '')
+
+    def finish(self):
+        self.dialog.task.join(timeout=3)
+        self.dialog.poll()
+        self.assertFalse(self.dialog.busy)
+
+    def test_busy_cancel_and_close(self):
+        with patch.object(updates, 'latest', return_value=self.release):
+            self.dialog.check()
+            self.assertFalse(self.dialog.close())
+            self.finish()
+            self.assertFalse(self.dialog.isVisible())
+
+    def test_confirm_before_downloading_and_require_idle(self):
+        with (patch.object(updates, 'latest', return_value=self.release),
+              patch.object(apply, 'portable', return_value=True),
+              patch.object(QMessageBox, 'question', return_value=QMessageBox.Cancel) as ask,
+              patch.object(updates, 'download', return_value=Path('mock')) as download,
+              patch.object(updates, 'handoff') as handoff):
+            self.dialog.check()
+            self.finish()
+            self.host.worker = object()
+            self.dialog.install()
+            ask.assert_not_called()
+            self.host.worker = None
+            companion = object()
+            self.host.windows.add(companion)
+            self.dialog.install()
+            ask.assert_not_called()
+            self.host.windows.remove(companion)
+            self.dialog.install()
+            ask.assert_called_once()
+            download.assert_not_called()
+            ask.return_value = QMessageBox.Yes
+            self.dialog.install()
+            self.finish()
+            download.assert_called_once()
+            handoff.assert_called_once()

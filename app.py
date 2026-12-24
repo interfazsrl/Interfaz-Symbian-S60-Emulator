@@ -1,6 +1,6 @@
 """Interfaz Symbian S60 Emulator for Windows. The emulated phone has its own persistent drives."""
 from pathlib import Path
-import logging, sys, os, threading, time, json
+import logging, sys, os, threading, time, json, weakref
 from PySide6.QtWidgets import (QApplication,QMainWindow,QHBoxLayout,QVBoxLayout,QListWidget,QPushButton,
     QLineEdit,QComboBox,QDialog,QMessageBox,QFileDialog,QAbstractItemView,QSizePolicy,QSplitter)
 from PySide6.QtCore import QSettings
@@ -8,7 +8,8 @@ from studio import devices
 from PySide6.QtCore import Qt,QEvent,QTimer,QLockFile,QLocale,QSize,QSignalBlocker
 from PySide6.QtGui import QImage,QIcon,QDesktopServices,QPixmap,QPainter,QPen,QColor,QTransform
 from studio.design import apply_style, label, button, panel, PhoneItem, icon
-from studio.phone_menu import PhoneMenu
+from studio.phone_menu import PhoneMenu, menu_icon
+from studio.workspace import Workspace
 from studio.operator_dialog import OperatorDialog, operator_name
 from studio.activity_log import ActivityLog
 from studio.devices import ROOT,DATA,PHONES,DEFAULT_PHONE
@@ -42,21 +43,13 @@ ARROWS=('up','right','down','left')
 N93_VIEWS={Qt.Key_F13:'Landscape',Qt.Key_F14:'Open',Qt.Key_F17:'Camera 90'}
 N93_ANGLES={'Landscape':90,'Camera 90':-90}
 
-def menu_icon():
-    pix=QPixmap(60,60)
-    pix.fill(Qt.transparent)
-    paint=QPainter(pix)
-    paint.setPen(QPen(QColor('#292421'),5,Qt.SolidLine,Qt.RoundCap))
-    for y in (14,30,46):paint.drawLine(7,y,53,y)
-    paint.end()
-    return QIcon(pix)
-
-
 class Studio(QMainWindow):
     # A companion has no Qt parent. Keep it alive if the first window closes.
     open_companions=set()
-    def __init__(self,profile_error=None):
+    windows=weakref.WeakSet()
+    def __init__(self,profile_error=None,*,auxiliary=False):
         super().__init__()
+        self.auxiliary=auxiliary
         self.setWindowTitle(f'Interfaz Symbian S60 Emulator v{__version__}')
         self.setWindowIcon(QIcon(icon()))
         self.profile_error=profile_error
@@ -65,6 +58,7 @@ class Studio(QMainWindow):
         self.camera_window=None
         self.bt_window=None
         self.resource_window=None
+        self.recorder_window=None
         self.activity=ActivityLog(self)
         self.companion=None
         self.camera_idle=QTimer(self)
@@ -127,26 +121,26 @@ class Studio(QMainWindow):
         self.divider=self.splitter.handle(1)
         self.divider.setToolTip('Drag to resize the phone list. Double-click to reset.')
         body=QVBoxLayout(main_panel);body.setSpacing(0);body.setContentsMargins(0,0,0,0)
-        top=panel('top');bar=QHBoxLayout(top);bar.setContentsMargins(21,21,21,21);bar.setSpacing(9)
+        top=self.header=panel('top');bar=QHBoxLayout(top);bar.setContentsMargins(16,21,21,21);bar.setSpacing(12)
         hd=QVBoxLayout();hd.setSpacing(0);self.title=label('','title');self.detail=label('')
         hd.addWidget(self.title);hd.addWidget(self.detail);bar.addLayout(hd,1)
         self.menu_button=QPushButton()
-        self.menu_button.setAccessibleName('Menu')
-        self.menu_button.setToolTip('Menu')
+        self.menu_button.setAccessibleName('Device menu')
+        self.menu_button.setToolTip('Device menu')
         self.menu_button.setObjectName('menuButton')
         self.menu_button.setCursor(Qt.PointingHandCursor)
         self.menu_button.setIcon(menu_icon())
         self.menu_button.setIconSize(QSize(20,20))
         self.menu_button.setFixedSize(38,34)
         self.menu_button.setStyleSheet('QPushButton {padding:0px;} QPushButton::menu-indicator {image:none;width:0px;}')
-        self.menu=PhoneMenu(self.menu_button)
-        self.menu_button.setMenu(self.menu)
+        bar.insertWidget(0,self.menu_button)
+        area=panel('displayArea')
+        self.menu=PhoneMenu(self.menu_button,area)
         self.ram=self.menu.addAction('Resources',self.memory_dialog)
         self.rom=self.menu.addAction('Import ROM',self.import_rom)
         self.rom_folder=self.menu.addAction('Open ROM folder',self.open_rom_folder)
-        self.package=self.menu.addAction('Add package',self.send_package)
-        self.card=self.menu.addAction('Memory card',self.open_card)
-        self.menu.addSeparator()
+        self.package=self.menu.addAction('Install package',self.install_dialog)
+        self.explorer=self.menu.addAction('File explorer',self.open_files)
         self.skin=self.menu.addAction('Skin')
         self.skin.setCheckable(True)
         self.skin.toggled.connect(self.toggle)
@@ -164,7 +158,6 @@ class Studio(QMainWindow):
         self.bluetooth.setCheckable(True)
         self.bluetooth.toggled.connect(self.set_bluetooth)
         self.bt_files=self.menu.addAction('Bluetooth files...',self.bluetooth_dialog)
-        self.menu.addSeparator()
         self.screen_lock=self.menu.addAction('Lock / Unlock',self.toggle_screen_lock)
         self.screen_lock.setShortcut('Ctrl+L')
         self.screen_lock.setAutoRepeat(False)
@@ -178,20 +171,26 @@ class Studio(QMainWindow):
         self.rotate_right=rotation_action('Rotate right','Ctrl+R',1)
         self.rotate_left=rotation_action('Rotate left','Ctrl+Shift+R',-1)
         self.reset_rotation=rotation_action('Reset rotation','Ctrl+0',0)
-        self.menu.addAction('Fit to window',self.face_fit)
-        self.menu.addSeparator()
+        fit=self.menu.addAction('Fit to window',self.face_fit)
+        keymap=self.menu.addAction('Keyboard mapping',lambda:self.workspace.shortcuts(edit=True))
         self.log_action=self.menu.addAction('Activity log',self.show_activity)
-        self.help=self.menu.addAction('Help',self.guide)
-        self.about=self.menu.addAction('About',self.show_about)
+        self.profiler=self.menu.addAction('Game Profiler',lambda:self.workspace.tool('profiler'))
+        self.recorder_action=self.menu.addAction('Session Recorder',self.open_recorder)
+        self.debugger=self.menu.addAction('Live Debugger',lambda:self.workspace.tool('debugger'))
+        self.inspector=self.menu.addAction('Network Inspector',lambda:self.workspace.tool('inspector'))
+        for section in ((self.rom,),('Files',self.explorer,self.package,self.rom_folder),
+                        (self.ram,),('Controls',self.rotate_right,self.rotate_left,self.reset_rotation,fit,self.screen_lock,keymap),
+                        (self.skin,),('Hardware',self.internet,self.operator_action,self.bluetooth,self.bt_files,self.camera,self.auto_camera),
+                        (self.profiler,),(self.recorder_action,),('Developer Options',self.debugger,self.inspector,self.log_action)):
+            self.menu.section(*section)
         self.start=button('Start',self.activate,'primary');self.start.setMinimumWidth(94)
         self.camera_stop=button('Stop camera',self.stop_camera,'primary')
         self.camera_stop.setToolTip('Stop the host camera')
         self.camera_stop.hide()
         bar.addWidget(self.camera_stop)
-        bar.addWidget(self.menu_button)
         bar.addWidget(self.start)
         body.addWidget(top)
-        content=QHBoxLayout();content.setSpacing(0);body.addLayout(content,1)
+        content=QHBoxLayout(area);content.setContentsMargins(0,0,0,0);content.setSpacing(0);body.addWidget(area,1)
         self.face=Face();content.addWidget(self.face,1)
         self.divider.installEventFilter(self)
         self.editor=Editor(self.face,self.report);self.editor.hide();content.addWidget(self.editor)
@@ -218,10 +217,26 @@ class Studio(QMainWindow):
         body.addWidget(bottom)
         self.footer=bottom
         self.footer.installEventFilter(self)
-        self.list.currentRowChanged.connect(self.choose);self.list.setCurrentRow(PHONES.index(DEFAULT_PHONE))
+        self.workspace=Workspace(self,HOST,E72_HOST,N93_VIEWS)
+        self.list.currentRowChanged.connect(self.choose)
+        self.list.setCurrentRow(self.workspace.initial_row())
+        self.windows.add(self)
         size=QApplication.primaryScreen().availableGeometry()
         self.resize(min(1170,size.width()-28),min(926,size.height()-67))
         self.setMinimumSize(877,582)
+    def install_dialog(self):
+        from studio.package_dialog import open_installer
+        self.release()
+        open_installer(self)
+    def open_files(self):
+        from studio.phone_files import open_explorer
+        if not self.explorer.isEnabled():return
+        self.release()
+        open_explorer(self)
+    def open_recorder(self):
+        from studio.recorder import open_recorder
+        self.release()
+        open_recorder(self)
     def sidebar_resized(self,position,index):
         self.layout_settings.setValue('sidebarWidth',self.splitter.sizes()[0])
 
@@ -264,9 +279,11 @@ class Studio(QMainWindow):
         if dialog.exec()==QDialog.Accepted:
             phone=dialog.phone
             row=PHONES.index(phone)
-            with QSignalBlocker(self.list):
-                self.list.insertItem(row,phone.title)
-                self.thumbnails.inserted(row)
+            for window in list(self.windows):
+                with QSignalBlocker(window.list):
+                    window.list.insertItem(row, phone.title)
+                    window.thumbnails.inserted(row)
+                window.filter(window.search.text())
             self.search.clear()
             if self.editing:self.skin.setChecked(False)
             self.list.setCurrentRow(row)
@@ -275,16 +292,19 @@ class Studio(QMainWindow):
         self.face.setFocus()
     def choose(self,i):
         if i<0:return
+        self.menu.dismiss()
+        if self.recorder_window:self.recorder_window.close()
         if self.resource_window:self.resource_window.close()
         if self.camera_window:self.camera_window.close()
         m=PHONES[i];self.phone=m
+        self.workspace.selected(m)
         self.flip_frame=None
         self.face.rotation=0
         self.title.setText(m.display_name);self.detail.setText('   /   '.join([m.edition,m.code,'%d x %d'%m.size]))
         self.face.down.clear();self.face.frame=QImage();self.face.native=m.size;self.face.touch_enabled=m.touch
         self.view.blockSignals(True);self.view.clear()
         self.view.addItems(VIEWS.get(m.board_code,('Keypad',)))
-        self.view.setToolTip('Choose a flip position. F13 Landscape, F14 Open, F17 Camera 90.' if m.board_code=='RM-55'
+        self.view.setToolTip('Choose a flip position.' if m.board_code=='RM-55'
                              else 'Choose the keypad, media controls or closed slide. Each has its own skin.')
         self.view.setVisible(self.view.count()>1)
         self.view.blockSignals(False)
@@ -383,27 +403,24 @@ class Studio(QMainWindow):
         self.screen_lock.setVisible(running and m.board_code=='RM-807' and not self.editing)
         if self.bt_window:self.bt_window.refresh()
         from studio.memory import storage_layout
-        has_card=bool(storage_layout(m)[1])
-        self.card.setEnabled(ready and not busy and has_card)
-        self.card.setToolTip('No card controller on this profile.' if not has_card else
-                             'Stop the phone before opening the card.' if busy else
-                             'Import a ROM first.' if not ready else 'Browse drive E and transfer files and folders')
+        card_only=bool(m.legacy and storage_layout(m)[1])
+        accessible=(card_only and not busy) if m.legacy else (not busy or running)
+        self.explorer.setEnabled(ready and accessible)
+        self.explorer.setToolTip('Stop the phone to open the card.' if card_only and running else '')
         self.start.setText('Stop' if playing else 'Start')
         self.start.setObjectName('stop' if playing else 'primary')
         self.start.style().unpolish(self.start);self.start.style().polish(self.start)
         self.start.setEnabled(running or (not busy and ready))
         self.ram.setEnabled(not busy or running)
         if self.resource_window:self.resource_window.bind(self.worker if running else None)
+        if self.recorder_window:self.recorder_window.bind(self.worker if running else None)
         if self.companion:
-            peer=self.companion
             self.add.setEnabled(False)
             self.rom.setEnabled(False)
-            if not busy and peer.worker and peer.phone.id==m.id:
-                self.start.setEnabled(False)
-                self.card.setEnabled(False)
-                self.package.setEnabled(False)
-                self.camera.setEnabled(False)
-                self.bluetooth.setEnabled(False)
+        if not busy and any(peer is not self and peer.worker and peer.phone.id==m.id for peer in self.windows):
+            for action in (self.start,self.explorer,self.package,self.camera,self.bluetooth,self.rom):
+                action.setEnabled(False)
+        self.workspace.session(self.worker if running else None)
         self.skin.setText('Done editing skin' if self.editing else 'Skin')
         self.rotate_right.setEnabled(not self.editing)
         self.rotate_left.setEnabled(not self.editing)
@@ -479,7 +496,7 @@ class Studio(QMainWindow):
                     not self.face.frame.isNull())
     def second_phone(self):
         if not self.can_open_peer():return
-        second=Studio(self.profile_error)
+        second=Studio(self.profile_error,auxiliary=True)
         self.open_companions.add(second)
         self.companion=second
         second.companion=self
@@ -547,14 +564,6 @@ class Studio(QMainWindow):
         if path and not self.worker and self.package.isEnabled():
             self.launch('photo',[(path,path.name)])
         self.face.setFocus()
-    def open_card(self):
-        if self.worker or not self.card.isEnabled():return
-        from studio.card_browser import CardBrowser
-        self.used=True
-        dialog=CardBrowser(self,self.phone)
-        dialog.exec()
-        dialog.deleteLater()
-        self.face.setFocus()
     def send_package(self):
         if not self.package.isEnabled():return
         if self.worker:
@@ -601,7 +610,7 @@ class Studio(QMainWindow):
             QMessageBox.warning(self,'Add package',message)
     def launch(self,action,pairs=(),version=None):
         if self.worker:return
-        if self.companion and self.companion.worker and self.companion.phone.id==self.phone.id:
+        if any(other is not self and other.worker and other.phone.id==self.phone.id for other in self.windows):
             self.report('This phone is already open in the other window.')
             return
         if self.camera_window:self.camera_window.close()
@@ -629,10 +638,15 @@ class Studio(QMainWindow):
             self.live_ready=False;self.sending_package=False
             w.install_ready.connect(self.install_ready);w.install_error.connect(self.install_error)
             self.face.start_fps(time.monotonic())
+            self.face.fps.setVisible(self.workspace.show_fps())
             self.fps_timer.start()
         self.state()
-        if self.companion:self.companion.state()
+        self.refresh_peers()
         self.face.setFocus();w.start()
+    def refresh_peers(self):
+        for peer in list(self.windows):
+            if peer is not self and (peer is self.companion or peer.phone.id==self.phone.id):
+                peer.state()
     def failure(self,s):
         self.problem=s
         self.record('Error',s)
@@ -640,6 +654,7 @@ class Studio(QMainWindow):
         self.last=s
         self.record('Engine',s)
     def show_frame(self,img):
+        self.workspace.frame()
         self.face.pending_frame=True
         first=self.face.frame.isNull()
         if self.phone.board_code=='RM-55':
@@ -665,7 +680,7 @@ class Studio(QMainWindow):
         self.face.pending_frame=False
         if self.worker.action=='run':self.record('Session','Stopped')
         w=self.worker;self.worker=None;w.deleteLater();self.face.down.clear();self.face.frame=QImage();self.state()
-        if self.companion:self.companion.state()
+        self.refresh_peers()
         if self.last:self.report(self.last)
         if self.closing:self.close()
         elif self.problem:QMessageBox.warning(self,'Interfaz Symbian S60 Emulator',self.problem)
@@ -714,14 +729,12 @@ class Studio(QMainWindow):
         if o==self.face:
             if e.type()==QEvent.FocusOut:self.release()
             if not self.editing and e.type() in (QEvent.KeyPress,QEvent.KeyRelease):
-                if e.modifiers() & (Qt.ControlModifier|Qt.AltModifier|Qt.MetaModifier):return False
-                if self.phone.board_code=='RM-55' and e.key() in N93_VIEWS:
+                if e.type()==QEvent.KeyPress and e.modifiers() & (Qt.ControlModifier|Qt.AltModifier|Qt.MetaModifier):return False
+                k=self.workspace.keys.get(e.key())
+                if k in FLIP_KEYS.values():
                     if e.type()==QEvent.KeyPress and not e.isAutoRepeat():
-                        self.view.setCurrentText(N93_VIEWS[e.key()])
+                        self.view.setCurrentText(next(view for view,code in FLIP_KEYS.items() if code==k))
                     return True
-                k=HOST.get(e.key())
-                if self.phone.board_code=='RM-807' and e.key()==Qt.Key_F13:k='lock'
-                if self.phone.board_code=='RM-530':k=E72_HOST.get(e.key(),k)
                 if k:
                     if k in ARROWS:k=ARROWS[(ARROWS.index(k)-self.face.quarters())%4]
                     if k in ('media-open','media-close') and self.view.findText('Media')>=0:
@@ -761,6 +774,10 @@ class Studio(QMainWindow):
         self.help_window.raise_()
         self.help_window.activateWindow()
     def closeEvent(self,e):
+        if self.workspace.updater and self.workspace.updater.busy:
+            self.workspace.updater.cancel()
+            e.ignore()
+            return
         if self.bt_window and self.bt_window.job:
             self.report('Wait for the Bluetooth operation to finish.')
             e.ignore()
@@ -785,8 +802,12 @@ class Studio(QMainWindow):
             other.companion=None
             self.companion=None
             other.state()
-        elif self.used:poweroff()
+        elif self.used and not any(w is not self and w.worker for w in self.windows):poweroff()
+        self.windows.discard(self)
         self.open_companions.discard(self)
+        self.menu.dismiss()
+        if self.recorder_window:self.recorder_window.close()
+        self.workspace.shutdown()
         if self.resource_window:self.resource_window.close()
         self.activity.close()
         e.accept()

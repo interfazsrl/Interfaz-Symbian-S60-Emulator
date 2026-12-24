@@ -6,21 +6,21 @@ Run Setup Engine.cmd before opening the emulator for the first time.
 2. Double-click Setup Engine.cmd. Approve the installation prompt if QEMU is missing.
    Stay online and wait until setup says you can open the emulator.
 3. Open Interfaz Symbian S60 Emulator.exe and choose a phone.
-4. Choose Import ROM from the menu next to Start. Select the extracted firmware
+4. Choose Import ROM from the menu beside the phone name. Select the extracted firmware
    files used for flashing your phone with Nokia Phoenix. ROMs are not included.
-5. Click Start. Open Help from the menu for controls and more options.
+5. Click Start. Open Help > Documentation for controls and more options.
 
 Automatic camera access is on by default. A Symbian app using the viewfinder
-can start your webcam. Turn off Automatic camera access in the menu to use
+can start your webcam. Turn off Hardware > Automatic camera access to use
 manual sharing. Click Stop camera in the header to end a live session.
 
 Internet is off by default. Stop the phone, enable Internet (virtual SIM)
-in the menu and restart it. See Help > Internet for access point settings.
+under Hardware and restart it. See Help > Documentation > Internet for access point settings.
 
-Bluetooth is off by default. Enable Bluetooth in the emulator menu before
+Bluetooth is off by default. Enable Hardware > Bluetooth before
 starting a phone. Then turn it on in Symbian. Searching for devices in
 Symbian also scans for nearby Bluetooth Classic devices through the host.
-Pair physical devices on the host. See Help > Bluetooth for file transfers.
+Pair physical devices on the host. See Help > Documentation > Bluetooth for file transfers.
 
 Keep the .local folder with the app. It contains your engine and phone data.
 For setup details, see docs/engine.md.

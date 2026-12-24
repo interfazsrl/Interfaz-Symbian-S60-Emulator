@@ -93,10 +93,52 @@ class _Traffic:
         self.rx = self.tx = 0
         self.recent = deque(maxlen=10)
         self.flows = {}
+        self.details = None
+
+    def inspect(self, enabled):
+        """Only collect endpoint metadata while the phone inspector is open."""
+        with self.lock:
+            self.details = {} if enabled else None
+
+    def endpoints(self):
+        with self.lock:
+            return [(*key, *row) for key, row in (self.details or {}).items()]
+
+    def _inspect(self, frame, incoming, now):
+        if (len(frame) < 34 or frame[12:14] != b'\x08\x00' or frame[14] >> 4 != 4
+                or int.from_bytes(frame[20:22], 'big') & 0x1fff):
+            return
+        start = 14 + (frame[14] & 15) * 4
+        protocol = {1:'ICMP', 6:'TCP', 17:'UDP'}.get(frame[23])
+        minimum = start + (20 if protocol == 'TCP' else 8)
+        if not protocol or start < 34 or len(frame) < minimum:
+            return
+        endpoints = []
+        for offset, port in ((26,start), (30,start+2)):
+            ip = '.'.join(map(str, frame[offset:offset+4]))
+            if protocol != 'ICMP':
+                ip += ':' + str(int.from_bytes(frame[port:port+2], 'big'))
+            endpoints.append(ip)
+        if incoming:
+            endpoints.reverse()
+        key = (protocol, *endpoints)
+        if key not in self.details and len(self.details) >= 512:
+            del self.details[next(iter(self.details))]
+        row = self.details.pop(key, [0, 0, 0, now, ''])
+        row[0 if incoming else 1] += len(frame)
+        row[2] += 1
+        row[3] = now
+        if protocol == 'TCP':
+            flags = frame[start+13]
+            row[4] = ('Reset' if flags & 4 else 'Closing' if flags & 1 else 'Opening'
+                      if flags & 2 and not flags & 16 else 'Active' if row[4] != 'Closing' else 'Closing')
+        self.details[key] = row
 
     def record(self, frame, incoming):
         with self.lock:
             now = time.monotonic()
+            if self.details is not None:
+                self._inspect(frame, incoming, now)
             tick = int(now * 10)
             if not self.recent or self.recent[-1][0] != tick:
                 self.recent.append([tick, 0, 0])

@@ -123,6 +123,10 @@ def poweroff():
     except Exception:logging.exception('Shutdown')
 
 class Runner(QThread):
+    debug_lines=Signal(list)
+    debug_paused=Signal(bool)
+    debug_panic=Signal()
+    record_input=Signal(tuple)
     activity=Signal(str,str)
     resource_sample=Signal(dict)
     resource_message=Signal(str)
@@ -147,6 +151,7 @@ class Runner(QThread):
         self.storage=storage_mb(model)
         self.memory=phone_mb(model) if action=='run' else 0
         self.pending=queue.SimpleQueue()
+        self.watchers={}
         self.wake=threading.Event()
         self.stopping=False
         self.camera_available=False
@@ -276,6 +281,15 @@ class Runner(QThread):
             if not line.startswith(b'STUDIO ') or self.stopping:continue
             try:event,value=json.loads(line[7:])
             except (TypeError,ValueError):continue
+            if event=='debug-lines' and isinstance(value,list):
+                self.debug_lines.emit([s[:2048] for s in value[:256] if isinstance(s,str)])
+                continue
+            if event=='debug-paused' and type(value) is bool:
+                self.debug_paused.emit(value)
+                continue
+            if event=='debug-panic' and value is True:
+                self.debug_panic.emit()
+                continue
             if event=='resources' and isinstance(value,dict):
                 self.resource_sample.emit(value)
                 continue
@@ -325,6 +339,13 @@ class Runner(QThread):
                         type(value[2]) is int and 0<=value[2]<=16*1024*1024):
                     self.send('bt-receive',value)
     def send(self,*v):
+        # Resources, profiler and global stats can watch the same phone concurrently.
+        if len(v)==2 and v[0] in ('resources-watch','resources-processes'):
+            before=self.watchers.get(v[0],0)
+            after=max(0,before+(1 if v[1] else -1))
+            self.watchers[v[0]]=after
+            if bool(before)==bool(after):return
+        if v and v[0] in ('key','ptr','gravity-view','gravity-preview','resources-config'):self.record_input.emit(v)
         self.pending.put(v)
         self.wake.set()
     def stop(self):
@@ -335,7 +356,7 @@ class Runner(QThread):
             publish_helper(s,ROOT/'bridge.py','engine/studio-bridge.py')
             publish_helper(s,ROOT/'studio_nand.py','engine/studio_nand.py')
             if self.action=='run':
-                for helper in ('studio_resources.py','studio_graphics.py','studio_gravity.py'):
+                for helper in ('studio_resources.py','studio_graphics.py','studio_gravity.py','studio_debug.py'):
                     publish_helper(s,ROOT/helper,'engine/'+helper)
                 publish_helper(s,ROOT/'guest/studio_audio.py','engine/studio_audio.py')
                 if self.bluetooth:

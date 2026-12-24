@@ -137,11 +137,15 @@ def main():
             shutil.copyfile(package, destination / package.name)
         env = dict(os.environ, QT_QPA_PLATFORM="offscreen")
         test = ("import app, pycdlib, paramiko, setup_engine, studio.camera, studio.help_dialog;"
+                "import studio.developer, studio.phone_files, studio.package_dialog, studio.recorder, studio.updates;"
                 "from vendor.qembian.tools import fiasco;"
                 "assert studio.camera.QCamera is not None;"
                 "a=app.QApplication([]);w=app.Studio();"
+                "assert w.phone==app.PHONES[0];"
+                "assert [a.text() for a in w.menuBar().actions()]==['File','Edit','View','Help'];"
                 "assert w.list.count()>=16 and all(m.files for m in app.PHONES);"
                 "assert w.windowTitle().endswith('v'+app.__version__);"
+                "w.list.setCurrentRow(next(i for i,p in enumerate(app.PHONES) if p.code=='RM-320'));"
                 "w.view.setCurrentText('Media');"
                 "assert {'next','play','stop','prev'} <= w.face.zones.keys();"
                 "w.close();print('Clean launch verified')\n")

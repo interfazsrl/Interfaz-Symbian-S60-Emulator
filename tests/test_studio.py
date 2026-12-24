@@ -19,6 +19,8 @@ class TestStudio(TestCase):
         self.root=Path(folder.name)
         mock=patch('studio.devices.DATA',self.root);mock.start();self.addCleanup(mock.stop)
         self.w=Studio();self.addCleanup(self.w.close)
+        self.initial=self.w.phone
+        self.choose('RM-320')
         self.w.setAttribute(Qt.WA_DontShowOnScreen);self.w.show();self.app.processEvents()
         self.f=self.w.face
         self.ed=self.w.editor
@@ -38,6 +40,8 @@ class TestStudio(TestCase):
         self.w.list.setCurrentRow(next(i for i,m in enumerate(PHONES) if m.code==code))
     def test_phone_order_default_and_search(self):
         phones=self.w.list
+        self.assertIs(self.initial,PHONES[0])
+        self.choose(self.initial.code)
         self.w.resize(877,582)
         self.app.processEvents()
         def visible():
@@ -45,8 +49,8 @@ class TestStudio(TestCase):
         titles=visible()
         self.assertEqual(titles,['808 PureView','3250','3650','5800 XpressMusic','6600','6630','7650',
                                  'E71','E72','N70','N73','N93','N95','N95 8GB','N-Gage','N-Gage QD'])
-        self.assertEqual(phones.currentItem().text(),'N95 8GB')
-        self.assertEqual(self.w.phone.code,'RM-320')
+        self.assertEqual(phones.currentItem().text(),titles[0])
+        self.assertEqual(self.w.phone.code,'RM-807')
         self.w.search.setText('n95')
         self.assertEqual(visible(),['N95','N95 8GB'])
         self.w.search.setText(' rm-530 ')

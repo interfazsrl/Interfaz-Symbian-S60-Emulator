@@ -25,6 +25,7 @@ class TestThumbnails(TestCase):
         self.enterContext(patch('studio.devices.DATA', self.root))
         self.enterContext(patch('app.poweroff'))
         self.w = Studio()
+        self.w.list.setCurrentRow(next(i for i, phone in enumerate(PHONES) if phone.code == 'RM-320'))
         self.addCleanup(self.w.close)
         self.addCleanup(setattr, self.w, 'worker', None)
         self.w.setAttribute(Qt.WA_DontShowOnScreen)

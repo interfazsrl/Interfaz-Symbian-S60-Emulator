@@ -34,6 +34,7 @@ class PhoneAudio(QObject):
     and are created lazily on the first non-silent packet of a phone session.
     """
     wake = Signal()
+    samples = Signal(float, bytes)
 
     def __init__(self, runner):
         super().__init__(runner)
@@ -95,6 +96,10 @@ class PhoneAudio(QObject):
     def submit(self, pcm):
         if not pcm or len(pcm) % FRAME or len(pcm) > 32768:
             raise ValueError('Invalid stereo PCM.')
+        # The recorder takes only this phone's sound, before the playback
+        # volume or output-device state can alter it.
+        if not self.closed:
+            self.samples.emit(time.monotonic(), pcm)
         with self.lock:
             if self.closed or not self.volume or time.monotonic() < self.retry:
                 return

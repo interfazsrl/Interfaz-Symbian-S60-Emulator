@@ -20,7 +20,9 @@ Use **Add profile** below the phone list to enter a name and product code. Choos
 
 Open **Resources** to monitor the phone, adjust performance or simulate motion. On the N95 and N95 8GB, set **Rotate screen** to **Automatic** in Symbian and choose **Sensors > Follow phone** in the emulator.
 
-Internet and Bluetooth are off by default. On supported phones, Symbian apps can start the host webcam automatically. Turn off **Automatic camera access** in the menu to share it manually.
+Use **Files** to transfer files or install a package on multiple phones. Open **Game Profiler**, **Session Recorder** or **Developer Options** to test your app.
+
+Internet and Bluetooth are off by default. On supported phones, Symbian apps can start the host webcam automatically. Turn off **Hardware > Automatic camera access** to share it manually.
 
 ## Screenshots
 

@@ -241,6 +241,11 @@ def input_loop():
         for line in sys.stdin:
             a=json.loads(line)
             if a[0]=='quit':break
+            if a[0]=='debug' and len(a)==2:
+                debug.handle(a[1])
+                continue
+            if debug.paused and a[0] in ('key','ptr'):
+                continue
             if a[0]=='gravity-view' and len(a)==2:
                 if gravity:gravity.turn(a[1])
                 continue
@@ -279,7 +284,9 @@ def input_loop():
                 x,y,down=a[1:]
                 ev=digitiser.events(x,y,down,fb.regs)
                 c.call({'op':'qmp','cmd':'input-send-event','args':{'events':ev}},5)
-    finally:done.set()
+    finally:
+        debug.handle('close')
+        done.set()
 started=False
 network=None
 online='--internet' in args[6:]
@@ -505,6 +512,16 @@ try:
     if model.partition('@')[0] in studio_gravity.MODELS:
         gravity=studio_gravity.Gravity(c,model,done,notify)
         gravity.start()
+    from studio_debug import DebugPort
+    def debug_command(cmd,params):
+        if model in old:
+            with qmp_lock:reply=qmp.cmd(cmd,**params)
+            if isinstance(reply,dict) and 'error' in reply:raise RuntimeError('QMP error')
+            return reply.get('return',reply) if isinstance(reply,dict) else reply
+        reply=c.call({'op':'qmp','cmd':cmd,'args':params},4)
+        if not reply.get('ok'):raise RuntimeError('QMP error')
+        return reply.get('return')
+    debug=DebugPort(HERE/'build/ngage'/('sess-phone-'+name) if model in old else side,done,notify,debug_command)
     monitor=start_monitor()
     resource_command('resources-config',resource_options)
     t=threading.Thread(target=input_loop,daemon=True);t.start()

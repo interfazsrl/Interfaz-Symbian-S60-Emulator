@@ -165,7 +165,7 @@ class CardViewTests(TestCase):
         self.dialog.resize(615, 385)
         self.dialog.show()
         self.addCleanup(self.dialog.close)
-        self.dialog.job = Mock(error='', parts=[], operation='list', stats={}, purpose='', result=[
+        self.dialog.job = Mock(error='', drive='E', parts=[], operation='list', stats={}, purpose='', result=[
             {'name':'Folder', 'size':None, 'dir':True},
             {'name':'hello.n-gage', 'size':2300, 'dir':False}])
         self.dialog.finished_job()
@@ -202,7 +202,7 @@ class CardViewTests(TestCase):
 
     def test_column_header_sorting_and_numeric_sizes(self):
         d = self.dialog
-        d.job = Mock(error='', parts=[], operation='list', stats={}, purpose='', result=[
+        d.job = Mock(error='', drive='E', parts=[], operation='list', stats={}, purpose='', result=[
             {'name':'Folder', 'size':None, 'dir':True},
             {'name':'A.zip', 'size':2200, 'dir':False,'modified':'2021-08-29 17:32'},
             {'name':'Z.bin', 'size':80, 'dir':False,'modified':'2018-02-28 07:00'}])
