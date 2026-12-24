@@ -17,37 +17,79 @@ def notify(event, message=''):
     print('STUDIO '+json.dumps([event, message]), file=sys.stderr, flush=True)
 
 
-def prepare(side, run, *, fresh=False, agent_flags=None):
-    """Build the guest tools locally. Only provision a stopped, private emulator."""
-    flags = prepare_agent(side, run, fresh=fresh) if agent_flags is None else agent_flags
+def prepare(side, model, run, log, *, fresh=False):
+    """Optional tools must not block phone startup, including with a virtual SIM."""
+    # sydb skips --install if C: has neither a UDA nor a format declared.
+    # Provide a new volume on the first offline boot as well as online.
+    if not fresh and not (side/'drives/nvmemory.img').exists():
+        import access_point
+        try:
+            fresh = access_point.prepare_volume(side, model)
+        except (FileNotFoundError, sp.SubprocessError) as exc:
+            # Leave normal drive creation to sydb if the formatter is absent.
+            # Invalid instance, path or concurrent creation must still abort.
+            print('Cannot preformat C: for the phone agent:', exc, file=log, flush=True)
+            return None, False
+    errors = (OSError, ValueError, RuntimeError, sp.SubprocessError)
+    try:
+        flags = prepare_agent(side, run, fresh=fresh)
+    except errors as exc:
+        print('Phone agent unavailable:', exc, file=log, flush=True)
+        notify('message', 'Phone agent unavailable. Stop the phone to copy packages.')
+        return None, False
+    try:
+        prepare_opener(run)
+    except errors as exc:
+        # Keep the agent for access point setup and the 808 inactivity timer.
+        print('Package opener unavailable:', exc, file=log, flush=True)
+        notify('message', 'Live installation unavailable. Stop the phone to copy packages.')
+        return flags, False
+    return flags, True
+
+
+def prepare_opener(run):
     source = Path('studio-guest')
     out = Path('build/n95apps')
     version = hashlib.sha256((source/'open_package.cpp').read_bytes() + (source/'build.sh').read_bytes()).hexdigest()
     stamp = out/'ifzopen.version'
-    if not (out/'ifzopen.exe').exists() or not stamp.exists() or stamp.read_text() != version:
-        run('bash', str(source/'build.sh'))
+    if not valid_exe(out/'ifzopen.exe') or not stamp.exists() or stamp.read_text() != version:
+        run('bash', 'studio-guest/build.sh')
+        if not valid_exe(out/'ifzopen.exe'):
+            raise RuntimeError('The package opener was not built.')
         stamp.write_text(version)
-    return flags
+
+
+def valid_exe(path):
+    return path.is_file() and path.stat().st_size > 0
 
 
 def prepare_agent(side, run, *, fresh=False):
     """Provision the shared device agent without depending on the package opener."""
-    out = Path('build/n95apps')
-    if not all((out / (name+'.exe')).exists() for name in ('devagent','boothook','dafs')):
-        run('bash', 'src/n95apps/devagent/build-clang.sh')
     image = side/'drives/nvmemory.img'
-    if fresh or not image.exists():
+    existing = not fresh and image.exists()
+    if existing:
+        # Reuse an installed agent even when the host-side build cache is empty.
+        def readable(path):
+            return sp.run(['mdir','-i',image,path], capture_output=True,
+                          stdin=sp.DEVNULL, timeout=6).returncode == 0
+        # mdir also returns nonzero for an unreadable or unformatted drive.
+        # In that case leave it to the firmware and retry on the next boot.
+        if not readable('::/'):
+            raise RuntimeError('Cannot read the existing C: drive.')
+        files = [readable('::/sys/bin/'+n+'.exe') for n in ('devagent','dafs','HALSettings','LanguageSelection')]
+        if files[0] and files[1] and any(files[2:]):
+            return []
+        if any(files) or readable('::/sys/bin/ifzopen.exe'):
+            raise RuntimeError('Conflicting phone components on drive C.')
+    out = Path('build/n95apps')
+    tools = [out / (name+'.exe') for name in ('devagent','boothook','dafs')]
+    if not all(map(valid_exe, tools)):
+        run('bash', 'studio-guest/build.sh', 'agent')
+        if not all(map(valid_exe, tools)):
+            raise RuntimeError('The phone agent build is incomplete.')
+    if not existing:
         return ['--install']
     # Preserve a re-usable copy before integrating with a pre-existing drive.
-    # Do not replace a profile's independently installed system components.
-    def present(name):
-        return sp.run(['mdir','-i',image,'::/sys/bin/'+name+'.exe'], capture_output=True,
-                      stdin=sp.DEVNULL, timeout=6).returncode == 0
-    files = [present(n) for n in ('devagent','dafs','HALSettings','LanguageSelection')]
-    if files[0] and files[1] and any(files[2:]):
-        return []
-    if any(files) or present('ifzopen'):
-        raise RuntimeError('Conflicting phone components on drive C.')
     recovery = side/'recovery'
     recovery.mkdir(exist_ok=True)
     backup = recovery/'before-installer.img'
@@ -119,7 +161,7 @@ def install(client, path, done):
         path.unlink(missing_ok=True)
 
 
-def service(client, side, queue, done, log, *, bluetooth_808=False):
+def service(client, side, queue, done, log, *, bluetooth_808=False, opener=True):
     prepared = False
     previous = False
     awake = False
@@ -142,7 +184,7 @@ def service(client, side, queue, done, log, *, bluetooth_808=False):
                 except (OSError, RuntimeError, ValueError, KeyError) as exc:
                     print('808 inactivity timer:', exc, file=log, flush=True)
                     retry = time.monotonic() + 5
-            ready = connected and state.get('state') == 'idle'
+            ready = opener and connected and state.get('state') == 'idle'
             if ready and not previous:
                 # The agent starts before the GUI and application services.
                 groups = agent(client, 'wg')['items']

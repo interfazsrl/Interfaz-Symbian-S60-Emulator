@@ -1,4 +1,5 @@
 """Provision a virtual packet access point on an isolated Symbian phone."""
+from contextlib import contextmanager
 import hashlib
 import os
 from pathlib import Path
@@ -29,11 +30,10 @@ def _instance(side, model):
     return inst
 
 
-def prepare(side, model, run, *, fresh=False):
-    """Provide an installable C: before sydb's first boot on a new profile."""
+def prepare_volume(side, model, *, fresh=False):
+    """Provide a writable C: before boot. Build the optional agent separately."""
     import device
     import instance
-    import studio_live
     import studio_storage
 
     inst = _instance(side, model)
@@ -53,7 +53,7 @@ def prepare(side, model, run, *, fresh=False):
                 studio_storage._format(stage, size // 1048576)
             os.link(stage, image)
         fresh = True
-    return studio_live.prepare_agent(side, run, fresh=fresh)
+    return fresh
 
 
 def isc_driver(source):
@@ -104,8 +104,8 @@ def isc_driver(source):
 """ + send)
 
 
-def _sym91_smsp(source):
-    """S60 3.0 reads the fixed SMS parameter fields even for an unavailable record."""
+def _sym91_sim(source):
+    """S60 3.0 reads fixed-size fields even when a SIM record is empty."""
     head = 'SMsg& q = iQ[iQHead];'
     if source.count(head) != 1:
         raise ValueError('Unexpected ISC receive queue.')
@@ -118,6 +118,11 @@ def _sym91_smsp(source):
             q.iLen = 52;
             q.iData[4] = q.iLen - 6;
             }
+        // The 9.1 TSY cannot parse an empty successful display list (USER 21).
+        // The virtual SIM has an SPN but no optional SPDI record.
+        if (iChannel == 7 && q.iLen == 100 && q.iData[3] == 9 &&
+            q.iData[9] == 0x22 && q.iData[10] == 1 && q.iData[11] == 1)
+            q.iData[11] = 0x24; // SIM data not available
 """)
 
 
@@ -133,7 +138,7 @@ def _build_modem(stage, original, profile, root, run):
     if modem != 'isaaccessldd':
         source = isc_driver(source)
     if profile['platform']['os_version'] == '9.1':
-        source = _sym91_smsp(source)
+        source = _sym91_sim(source)
     copy.write_text(modern_operator.patch_driver(source, modem))
     shutil.copytree(original / 'gen', stage / 'gen')
     target = '/work/' + str(stage.relative_to(root))
@@ -171,6 +176,17 @@ def _compose(stage, model, icons):
         profile = dict(profile, _dirs=[str(stage), *profile['_dirs']])
     os.environ['SYGL'] = '0'
     device.build(profile, standins=False, hosted_kernel=str(kernel), out=str(stage / 'result/modem.img'))
+
+
+@contextmanager
+def _build_lock(path):
+    """Serialize cache misses across bridge processes in the Linux appliance."""
+    import fcntl
+
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open('a') as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        yield
 
 
 def access_rom(name, model, sdk, run):
@@ -212,7 +228,13 @@ def access_rom(name, model, sdk, run):
         return all(not (path / f).is_symlink() and (path / f).is_file()
                    and (path / f).stat().st_size for f in outputs)
 
-    if not complete(folder):
+    if complete(folder):
+        return folder / filename
+    # build-standins.sh replaces shared SDK directories. The build, composition
+    # and publication must finish before another phone starts its own build.
+    with _build_lock(root / 'build/.studio-modem.lock'):
+        if complete(folder):
+            return folder / filename
         folder.parent.mkdir(exist_ok=True)
         with tempfile.TemporaryDirectory(dir=folder.parent) as tmp:
             stage = Path(tmp)
@@ -232,8 +254,14 @@ def _tools(run):
     src = Path('studio-guest')
     digest = hashlib.sha256((src / 'access_point.cpp').read_bytes() + (src / 'build_ap.sh').read_bytes())
     folder = Path('build/n95apps') / ('access-' + digest.hexdigest()[:16])
-    if not all((folder / f).is_file() for f in ('ifzap.exe', 'ifzsnap.exe')):
-        run('bash', src / 'build_ap.sh', folder)
+    def complete():
+        return all((folder / f).is_file() and (folder / f).stat().st_size
+                   for f in ('ifzap.exe', 'ifzsnap.exe'))
+
+    if not complete():
+        with _build_lock(folder.parent / '.studio-access-tools.lock'):
+            if not complete():
+                run('bash', src / 'build_ap.sh', folder)
     return folder
 
 

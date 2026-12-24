@@ -69,8 +69,7 @@ TOPICS = (
          'On the N93, use F13 for Landscape, F14 for Open and F17 for Camera 90.'),
     )),
     ('Apps and themes', 'Install a package', (
-        ('Start the phone once', 'Complete setup in Symbian. Transfer options depend on the phone model. '
-         'For live installation on the N95 8GB, see the optional S60 SDK instructions in docs/engine.md.'),
+        ('Start the phone once', 'Complete setup in Symbian. Transfer options depend on the phone model.'),
         ('Install while running', 'When Add package becomes available in the menu, select one SIS or SISX file. '
          'Confirm the transfer and follow the installation prompts on the virtual phone.'),
         ('Or copy to the card', r'Stop the phone and choose Add package to copy SIS, SISX, JAR or JAD files to E:\Install. '

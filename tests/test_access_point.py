@@ -1,4 +1,5 @@
 """Offline checks for the Symbian virtual-SIM runtime and packet-data helper."""
+from contextlib import chdir
 from io import StringIO
 from pathlib import Path
 import sys
@@ -22,14 +23,13 @@ class AccessPointTests(TestCase):
         self.instance.read.return_value = {'_dir': str(self.side), 'name': self.side.name}
         self.instance.device_id.return_value = 'model'
         self.instance.running.return_value = False
-        self.enterContext(patch.dict(sys.modules, device=self.device, instance=self.instance))
+        self.fcntl = Mock()
+        self.enterContext(patch.dict(sys.modules, device=self.device, instance=self.instance, fcntl=self.fcntl))
 
     def test_existing_phone_data_is_not_formatted(self):
         self.image.parent.mkdir()
         self.image.write_bytes(b'personal data')
-        with patch.object(studio_live, 'prepare_agent', return_value=[]) as prepare:
-            self.assertEqual(ap.prepare(self.side, 'model', None), [])
-            prepare.assert_called_once_with(self.side, None, fresh=False)
+        self.assertFalse(ap.prepare_volume(self.side, 'model'))
         self.device.drive_image.assert_not_called()
         self.assertEqual(self.image.read_bytes(), b'personal data')
 
@@ -43,17 +43,16 @@ class AccessPointTests(TestCase):
             self.assertFalse(self.image.exists())
             stage.write_bytes(b'fresh FAT')
 
-        with patch('studio_storage._format', create), patch.object(studio_live, 'prepare_agent') as prepare:
-            ap.prepare(self.side, 'model', None)
-            prepare.assert_called_once_with(self.side, None, fresh=True)
+        with patch('studio_storage._format', create):
+            self.assertTrue(ap.prepare_volume(self.side, 'model'))
         self.assertEqual(self.image.read_bytes(), b'fresh FAT')
 
     def test_running_or_mismatched_phone_is_rejected(self):
         with self.assertRaises(ValueError):
-            ap.prepare(self.side, 'different', None)
+            ap.prepare_volume(self.side, 'different')
         self.instance.running.return_value = True
         with self.assertRaises(ValueError):
-            ap.prepare(self.side, 'model', None)
+            ap.prepare_volume(self.side, 'model')
         self.assertFalse(self.image.exists())
 
     def test_sim_indications_are_for_the_current_boot_only(self):
@@ -114,6 +113,67 @@ class AccessPointTests(TestCase):
             self.assertNotEqual(updated, runtime())
             self.assertEqual(compile_kernel.call_count, 3)
 
+    def test_modem_lock_spans_shared_build_and_composition_across_models(self):
+        self.device.ROOT = self.home
+        self.device.load.return_value = {'standins': [{'name': 'iscdriver'}]}
+        self.device.build_dir.return_value = self.home
+        for path in ('src/standins/_shared/iscpeer.inl', 'hybrid.img', 'kernel-side.img'):
+            file = self.home / path
+            file.parent.mkdir(parents=True, exist_ok=True)
+            file.write_bytes(b'engine')
+
+        def lock():
+            handle, mode = self.fcntl.flock.call_args.args
+            self.assertEqual(mode, self.fcntl.LOCK_EX)
+            return handle
+
+        def build(*args):
+            self.assertFalse(lock().closed)
+
+        def compose(*args):
+            self.assertFalse(lock().closed)
+            (args[3] / 'result/modem.img').write_bytes(b'runtime')
+
+        with patch.dict(sys.modules, studio_icons=Mock()), patch.object(ap, '_build_modem', side_effect=build) as compile_kernel:
+            for name, model in [('s159', 'nokia-n95-rm159'), ('s320', 'nokia-n95-8gb-rm320')]:
+                side = self.home / name
+                side.mkdir()
+                self.instance.read.return_value = {'_dir': str(side), 'name': name}
+                self.instance.device_id.return_value = model
+                image = ap.access_rom(name, model, self.home, compose)
+                self.assertTrue(lock().closed)
+                self.assertEqual(image, ap.access_rom(name, model, self.home, compose))
+            self.assertEqual(self.fcntl.flock.call_count, 2)
+            self.assertEqual(len({call.args[0].name for call in self.fcntl.flock.call_args_list}), 1)
+            # A competing process finishes while this caller is waiting.
+            image.unlink()
+            self.fcntl.flock.side_effect = lambda *_: image.write_bytes(b'other process')
+            self.assertEqual(ap.access_rom(name, model, self.home, compose).read_bytes(), b'other process')
+            self.assertEqual(compile_kernel.call_count, 2)
+
+    def test_access_helpers_are_rechecked_after_waiting(self):
+        self.enterContext(chdir(self.home))
+        src = Path('studio-guest')
+        src.mkdir()
+        for file in ('access_point.cpp', 'build_ap.sh'):
+            (src / file).write_bytes(b'input')
+
+        def build(*args):
+            folder = args[-1]
+            folder.mkdir()
+            for file in ('ifzap.exe', 'ifzsnap.exe'):
+                (folder / file).write_bytes(b'tool')
+
+        run = Mock(side_effect=build)
+        folder = ap._tools(run)
+        self.assertEqual(folder, ap._tools(run))
+        self.fcntl.flock.assert_called_once()
+        (folder / 'ifzap.exe').write_bytes(b'')
+        self.fcntl.flock.side_effect = lambda *_: (folder / 'ifzap.exe').write_bytes(b'repaired')
+        self.assertEqual(folder, ap._tools(run))
+        self.assertEqual(self.fcntl.flock.call_count, 2)
+        run.assert_called_once()
+
     def test_service_waits_for_guest_result_and_never_runs_http_test(self):
         client = Mock()
         client.call.side_effect = [
@@ -140,11 +200,13 @@ class AccessPointTests(TestCase):
             ap.service(None, self.side, 'nokia-n93-rm55@variant', done, None, None)
             tools.assert_not_called()
 
-    def test_s60_30_short_message_response(self):
+    def test_s60_30_empty_sms_and_provider_display_records(self):
         source = (Path(__file__).resolve().parents[1] /
                   'vendor/qembian/src/standins/_shared/iscpeer.inl').read_text(encoding='utf-8')
-        driver = ap._sym91_smsp(ap.isc_driver(source))
+        driver = ap._sym91_sim(ap.isc_driver(source))
         self.assertIn('q.iData[9] == 0xbd && q.iData[11] == 0x24', driver)
         self.assertIn('q.iLen = 52;', driver)
+        self.assertIn('q.iData[9] == 0x22 && q.iData[10] == 1', driver)
+        self.assertIn('q.iData[11] = 0x24;', driver)
         with self.assertRaises(ValueError):
-            ap._sym91_smsp('unrecognized modem')
+            ap._sym91_sim('unrecognized modem')

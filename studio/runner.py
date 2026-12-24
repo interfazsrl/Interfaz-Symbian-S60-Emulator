@@ -298,7 +298,7 @@ class Runner(QThread):
                     publish_helper(s,ROOT/'guest/legacy_sound.py','engine/legacy_sound.py')
                 if self.online and self.model.legacy:
                     publish_helper(s,ROOT/'guest/legacy_network.py','engine/legacy_network.py')
-                if not self.model.legacy and (self.online or self.model.board_code=='RM-38'):
+                if not self.model.legacy:
                     publish_helper(s,ROOT/'guest/access_point.py','engine/access_point.py')
                     if self.model.board_code=='RM-38':
                         publish_helper(s,ROOT/'guest/build3250.py','engine/build3250.py')
@@ -374,9 +374,9 @@ class Runner(QThread):
                     publish_helper(s,ROOT/'guest/build_icons.py','engine/studio_icons.py')
                     publish_helper(s,ROOT/'guest/startup_rom.py','engine/studio_startup.py')
                     for name in ('studio_live.py','studio_memory.py'):
-                        s.put(str(ROOT/name),'engine/'+name)
+                        publish_helper(s,ROOT/name,'engine/'+name)
                     for name in ('build.sh','open_package.cpp'):
-                        s.put(str(ROOT/'guest'/name),'engine/studio-guest/'+name)
+                        publish_helper(s,ROOT/'guest'/name,'engine/studio-guest/'+name)
             if not self.pairs:return
             base=('incoming/' if self.action=='build' else 'packages/')+self.instance
             for folder in (base.split('/')[0],base):

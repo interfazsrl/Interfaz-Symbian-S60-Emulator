@@ -2,17 +2,20 @@
 import argparse
 from contextlib import contextmanager
 import hashlib
+import http.client
 import io
 import logging
 import os
 from pathlib import Path
 import shutil
 import socket
+import ssl
 import subprocess
 import sys
 import tarfile
 import tempfile
 import time
+import urllib.error
 import urllib.request
 
 import paramiko
@@ -22,6 +25,11 @@ import machine
 # QEMU 11.2.0 for Windows x64, pinned to the Windows Package Manager manifest.
 QEMU_URL = 'https://qemu.weilnetz.de/w64/2026/qemu-w64-setup-20261218.exe'
 QEMU_HASH = '43314f79211c787b33cbee2647fd7dadeb95d805643c34613279663177a1e64a'
+# Independent transport for the unmodified 11.1.0 x64 installer. Both SHA-256
+# values come from microsoft/winget-pkgs, manifests/s/SoftwareFreedomConservancy/QEMU.
+QEMU_BACKUP_URL = ('https://github.com/dextoros/qemu-runtime/releases/download/'
+                   'qemu-11.1.0-20260811/qemu-w64-setup-20260811.exe')
+QEMU_BACKUP_HASH = 'f98a8aeb5f7faea9765b6dee28316c266cd179d80354a2fed8e50176f9a2e59f'
 
 DEBIAN_URL = ('https://cloud.debian.org/images/cloud/trixie/20261217-2695/'
               'debian-13-genericcloud-amd64-20261217-2695.qcow2')
@@ -33,15 +41,70 @@ GUEST = machine.ROOT / 'guest'
 SCRIPTS = ('bootstrap.sh', 'legacy_container.py', 'install_sdk.py')
 
 
+class DownloadError(RuntimeError):
+    """Network failure eligible for a retry. Validation errors are final."""
+
+
+def download(url, destination):
+    # The embedded Python runtime and the system TLS client can build
+    # different certificate chains. Both must validate the server.
+    try:
+        with urllib.request.urlopen(url, timeout=120) as src, destination.open('wb') as out:
+            if hasattr(src, 'geturl') and not src.geturl().startswith('https://'):
+                raise RuntimeError('The download was redirected outside HTTPS.')
+            shutil.copyfileobj(src, out, length=1024 * 1024)
+        return
+    except (urllib.error.URLError, http.client.HTTPException, ssl.SSLError,
+            ConnectionError, TimeoutError) as error:
+        reason = str(error)
+    root = os.environ.get('SystemRoot')
+    curl = Path(root) / 'System32/curl.exe' if root else None
+    if curl and curl.is_file():
+        print('Retrying with the system HTTPS client...')
+        try:
+            result = subprocess.run(
+                [curl, '--disable', '--proto', '=https', '--proto-redir', '=https', '--location',
+                 '--fail', '--silent', '--show-error', '--connect-timeout', '30',
+                 '--speed-limit', '1', '--speed-time', '120', '--output', destination, url],
+                stdin=subprocess.DEVNULL, timeout=1800)
+            if result.returncode == 0:
+                return
+        except (OSError, subprocess.TimeoutExpired):
+            pass
+    raise DownloadError(reason)
+
+
+def prepare_qemu(installer):
+    sources = ((QEMU_URL, QEMU_HASH), (QEMU_BACKUP_URL, QEMU_BACKUP_HASH))
+    for url, expected in sources:
+        local = INPUTS / url.rsplit('/', 1)[1]
+        if local.is_file():
+            print(f'Checking local installer {local.name}...')
+            shutil.copyfile(local, installer)
+            break
+    else:
+        for url, expected in sources:
+            print('Downloading QEMU 11.2.0...' if url == QEMU_URL else
+                  'Trying the backup download for QEMU 11.1.0...')
+            try:
+                download(url, installer)
+                break
+            except DownloadError as error:
+                print(f'Download failed: {error}')
+        else:
+            raise RuntimeError(
+                'Cannot download QEMU. Check the system date and HTTPS connection. '
+                f'You can also put {QEMU_URL.rsplit("/", 1)[1]} in .local/engine-inputs '
+                'and run Setup Engine.cmd again.')
+    with installer.open('rb') as src:
+        if hashlib.file_digest(src, 'sha256').hexdigest() != expected:
+            raise RuntimeError('QEMU checksum mismatch. The installer was not run.')
+
+
 def install_qemu():
-    print('Downloading QEMU (190 MiB)...')
     with tempfile.TemporaryDirectory(prefix='Interfaz-') as folder:
         installer = Path(folder) / 'qemu-setup.exe'
-        with urllib.request.urlopen(QEMU_URL, timeout=120) as src, installer.open('wb') as out:
-            shutil.copyfileobj(src, out, length=1024 * 1024)
-        with installer.open('rb') as src:
-            if hashlib.file_digest(src, 'sha256').hexdigest() != QEMU_HASH:
-                raise RuntimeError('QEMU checksum mismatch. The installer was not run.')
+        prepare_qemu(installer)
         print('Installing QEMU. Approve the installation prompt to continue.')
         # Only the verified Windows installer needs elevation. Keep the emulator
         # and the appliance build in the current user's session.
@@ -94,8 +157,11 @@ def download_base(folder):
         return
     print('Downloading the Debian 13 base image...')
     tmp = image.with_suffix('.partial')
-    with urllib.request.urlopen(DEBIAN_URL, timeout=120) as src, tmp.open('wb') as out:
-        shutil.copyfileobj(src, out, length=1024 * 1024)
+    try:
+        download(DEBIAN_URL, tmp)
+    except DownloadError as error:
+        raise RuntimeError('Cannot download Debian. Check the system date and HTTPS '
+                           f'connection, then run Setup Engine.cmd again. {error}') from error
     verify(tmp)
     tmp.replace(image)
 
@@ -232,7 +298,7 @@ def main():
     if sdk:
         install_sdk(sdk)
     else:
-        print('For N95 8GB graphics and live package installation, see docs/engine.md.')
+        print('For N95 8GB animated icons, see docs/engine.md.')
     print('You can now open Interfaz Symbian S60 Emulator.')
 
 

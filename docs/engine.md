@@ -11,9 +11,15 @@ The installer builds [Qembian](https://github.com/emgfc/qembian/tree/debcf0e8758
 
 Keep `.local` private. It contains installation-specific keys, the virtual machine and your phone data. Keep a backup before moving or replacing your installation. Running setup again leaves an installed engine in place.
 
+## If QEMU cannot be downloaded
+
+Check the host date and time, then run **Setup Engine.cmd** again. If the first download fails, setup retries with the host HTTPS client and can use a separate mirror of QEMU 11.1.0. Both installers are checked against their own SHA-256 hashes before they run.
+
+You can also download [QEMU 11.2.0](https://qemu.weilnetz.de/w64/2026/qemu-w64-setup-20261218.exe) on another computer. Save it as `.local/engine-inputs/qemu-w64-setup-20261218.exe` in the emulator folder and run setup again.
+
 ## Optional S60 SDK
 
-For N95 8GB animated icons and live package installation, use your own S60 3rd Edition FP1 SDK. Close the emulator and run this command in PowerShell from the application folder. Replace the example path with the SDK's `Epoc32` folder.
+Startup, virtual SIM setup and live package installation use the tools included in the engine. For N95 8GB animated icons, you can add your own S60 3rd Edition FP1 SDK. Close the emulator and run this command in PowerShell from the application folder. Replace the example path with the SDK's `Epoc32` folder.
 
 ```powershell
 & ".\Setup Engine.cmd" --sdk ".\S60_3rd_FP1\Epoc32"

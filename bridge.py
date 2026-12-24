@@ -350,12 +350,10 @@ try:
         import studio_storage
         fresh=studio_storage.select_volumes(side,model,internal,external)
         sdk=Path(os.environ.get('S60SDK',Path.home()/'work/S60_3rd_FP1/Epoc32'))
-        agent_flags=None
         rom=None
         if online:
             import access_point
             studio_live.notify('message','Preparing virtual SIM and Internet access point...')
-            agent_flags=access_point.prepare(side,model,run,fresh=fresh)
             rom=access_point.access_rom(name,model,sdk,run)
         elif model.partition('@')[0]=='nokia-3250-rm38':
             # Existing imports also need the corrected rotated LCD stride.
@@ -394,24 +392,24 @@ try:
                 from bluetooth_eka2 import bluetooth_rom,BluetoothTransport
                 rom=bluetooth_rom(name,model,rom,run)
         graphics_rom=['--rom',str(rom)] if rom else []
-        try:
-            flags=studio_live.prepare(side,run,fresh=fresh,agent_flags=agent_flags)
+        agent_flags,opener=studio_live.prepare(side,model,run,log,fresh=fresh)
+        bluetooth_808=controller is not None and model.partition('@')[0]=='nokia-808-rm807'
+        if agent_flags is not None and (opener or bluetooth_808):
             installer=threading.Thread(target=studio_live.service,args=(c,side,installs,done,log),
-                kwargs={'bluetooth_808': controller is not None and model.partition('@')[0]=='nokia-808-rm807'},
+                kwargs={'bluetooth_808': bluetooth_808, 'opener': opener},
                 daemon=True)
-        except (OSError,ValueError,RuntimeError,sp.SubprocessError) as exc:
-            print('Live installer unavailable:',exc,file=log,flush=True)
-            flags=agent_flags or []
-            studio_live.notify('message','Live installation unavailable. Stop the phone to copy packages.')
         # Qembian documents a startup loop on the 808 with software composition.
         graphics='host' if model.split('@')[0] in ('nokia-n95-8gb-rm320','nokia-808-rm807') else 'soft'
         from contextlib import nullcontext
         with studio_net.virtual_sim(name,model) if online else nullcontext() as port:
-            run(*start_command,'start','--no-wait','--audio',sound.driver,'--gl',graphics,*graphics_rom,*flags)
+            run(*start_command,'start','--no-wait','--audio',sound.driver,'--gl',graphics,*graphics_rom,*(agent_flags or []))
             started=True
         if online:
             studio_live.notify('network',port)
-            threading.Thread(target=access_point.service,args=(c,side,model,done,log,run),daemon=True).start()
+            if agent_flags is not None:
+                threading.Thread(target=access_point.service,args=(c,side,model,done,log,run),daemon=True).start()
+            else:
+                studio_live.notify('message','Add a packet data access point with APN internet.')
         ram=c.call({'op':'status'},10).get('ram')
         if not ram:raise ValueError('No framebuffer')
         deadline=time.monotonic()+5

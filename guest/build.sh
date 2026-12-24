@@ -1,21 +1,73 @@
 #!/usr/bin/env bash
-# Run from the engine directory inside the local Qembian appliance.
+# Build the helpers used at phone startup inside the offline engine.
 set -euo pipefail
+export GIT_ALLOW_PROTOCOL=file
 ROOT="$PWD"
 HERE="$(cd "$(dirname "$0")" && pwd)"
 SDK="${S60SDK:-$HOME/work/S60_3rd_FP1/Epoc32}"
 . "$ROOT/tools/clang/symbian-clang.sh"
 OUT="$ROOT/build/n95apps"
-OBJ="$OUT/obj-ifzopen"
-mkdir -p "$OBJ"
-# Use the same freestanding C++ startup as Qembian's other small guest tools.
+mkdir -p "$OUT"
+OBJ="$(mktemp -d "$OUT/obj-ifz.XXXXXXXX")"
+trap 'rm -rf -- "$OBJ"' EXIT
 src="$ROOT/src/n95apps/devagent"
-sed -n '/^GLREF_C TInt Main();/,/^extern "C" void DaHandleException/p' "$src/dbset.cpp" > "$OBJ/entry.inc"
-sc_cxxflags "$SDK" symbian_os_v9.2.hrh -D__EXE__
-sc_cc "$OBJ/startup.o" "$src/startup.s" --target=arm-none-eabi -march=armv5t -marm -Wno-deprecated
-sc_cc "$OBJ/open.o" "$HERE/open_package.cpp" "${SC_CXXFLAGS[@]}" -I"$OBJ" -O2
-link="ifzopen{000a0000}[e0a70221].exe"
-sc_link exe "$OBJ/open.elf" "$link" _E32Startup "$OBJ/startup.o" "$OBJ/open.o" -- euser efsrv apgrfx apparc scppnwdl drtaeabi dfpaeabi
-sc_e32 "$OBJ/open.elf" "$OUT/ifzopen.exe" --targettype=EXE --linkas="$link" \
-  --uid1=0x1000007a --uid2=0x00000000 --uid3=0xE0A70221 --sid=0xE0A70221 --vid=0x0 \
-  --capability=None --fpu=softvfp --heap=0x1000,0x400000 --stack=0x8000
+mode=${1:-opener}
+libs=(euser efsrv apgrfx apparc scppnwdl drtaeabi dfpaeabi)
+case "$mode" in
+    agent) libs+=(ws32 avkon viewcli) ;;
+    opener) ;;
+    *) sc_die "Unknown phone helper: $mode" ;;
+esac
+
+# An optional FP1 SDK is normally absent. The engine already supplies the
+# Symbian headers and a verified archive of ARM import libraries.
+if [[ -f $SDK/include/variant/symbian_os_v9.2.hrh && -f $SDK/include/e32base.h ]]; then
+    sc_cxxflags "$SDK" symbian_os_v9.2.hrh -D__EXE__ -I"$OBJ"
+else
+    SDK="$ROOT/build/epocroot/epoc32"
+    archive="$ROOT/cache/pdk4.0a/binaries_armv5_lib.7z.zip"
+    [[ -s $archive && -s $SDK/include/e32base.h ]] || sc_die "Missing Symbian PDK headers or import archive in the engine."
+    imports=()
+    for name in "${libs[@]}"; do imports+=("epoc32/release/armv5/lib/$name.dso"); done
+    mkdir "$OBJ/lib"
+    if command -v 7z >/dev/null; then
+        7z e -y -bd -o"$OBJ/lib" "$archive" "${imports[@]}" >/dev/null
+    else
+        podman run --rm --pull=never --network=none --userns=keep-id --arch 386 \
+            --ulimit nofile=4096:4096 -v "$archive:/lib.7z:ro" -v "$OBJ/lib:/out" \
+            localhost/qembian-legacy:squeeze-i386 7z e -y -bd -o/out /lib.7z "${imports[@]}" >/dev/null
+    fi
+    for i in "${!libs[@]}"; do
+        libs[i]="$OBJ/lib/${libs[i]}.dso"
+        [[ -s ${libs[i]} ]] || sc_die "Missing PDK library: ${libs[i]}"
+    done
+    sc_cxxflags "$SDK" Symbian_OS.hrh -D__EXE__ -I"$OBJ" \
+        -I"$SDK/include/platform" -I"$SDK/include/mw" -I"$SDK/include/platform/mw" \
+        -I"$SDK/include/app" -I"$SDK/include/platform/app" -fms-extensions \
+        -Wno-microsoft-extra-qualification -Wno-comment -Wno-missing-exception-spec
+fi
+
+build_helper() {
+    local name=$1 source=$2 uid=$3
+    shift 3
+    sc_exe "$name" "$source" "$src/startup.s" "$OBJ" "$OBJ" "$uid" \
+        --heap 0x1000,0x400000 --stack 0x8000 "$@" -- "${libs[@]}"
+}
+if [[ $mode == agent ]]; then
+    # Match Qembian's agent identities. sydb --install needs these three tools.
+    view_flags=()
+    if [[ -f $SDK/include/platform/mw/viewclipartner.h ]]; then
+        view_flags=(--cflag -include --cflag viewclipartner.h)
+    fi
+    build_helper devagent "$src/devagent.cpp" 0xe0001db7 --caps All-TCB "${view_flags[@]}"
+    # S60 3rd Edition uses the inherited session close. The PDK's newer
+    # RFs::Close imports EFSrv ordinal 390, absent on Symbian 9.1.
+    sed 's/fs\.Close();/fs.RSessionBase::Close();/' "$src/dafs.cpp" > "$OBJ/dafs.cpp"
+    build_helper dafs "$OBJ/dafs.cpp" 0xe0001db8 --caps All
+    build_helper boothook "$src/boothook.cpp" 0xe0001db9 --sid 0x10272c04 --caps All-TCB
+else
+    sed -n '/^GLREF_C TInt Main();/,/^extern "C" void DaHandleException/p' "$src/dbset.cpp" > "$OBJ/entry.inc"
+    build_helper ifzopen "$HERE/open_package.cpp" 0xe0a70221
+fi
+# Only publish finished binaries. Multiple phones may start at the same time.
+mv -f "$OBJ"/*.exe "$OUT/"

@@ -2,13 +2,16 @@
 import hashlib
 import io
 import logging
+import os
 import shutil
+import ssl
 from pathlib import Path
 import subprocess
 import sys
 import tarfile
 import tempfile
 import unittest
+import urllib.error
 from unittest.mock import Mock, patch
 
 import paramiko
@@ -90,6 +93,67 @@ class SetupTests(unittest.TestCase):
             setup.check(install=True)
             launch.assert_called_once()
             self.assertEqual(get.call_count, 2)
+
+    def test_expired_certificate_retries_with_verified_system_https(self):
+        curl = self.temp / 'System32/curl.exe'
+        curl.parent.mkdir()
+        curl.touch()
+        installer = self.temp / 'install.exe'
+        data = b'official installer'
+
+        def retry(args, **kwargs):
+            self.assertEqual(args[0], curl)
+            self.assertEqual(args[-1], setup.QEMU_URL)
+            self.assertEqual(args[args.index('--proto-redir') + 1], '=https')
+            self.assertNotIn('--insecure', args)
+            self.assertIn('--disable', args)
+            Path(args[args.index('--output') + 1]).write_bytes(data)
+            return subprocess.CompletedProcess(args, 0)
+
+        expired = urllib.error.URLError(ssl.SSLCertVerificationError('certificate has expired'))
+        with patch.dict(os.environ, SystemRoot=str(self.temp)), \
+                patch.object(setup, 'QEMU_HASH', hashlib.sha256(data).hexdigest()), \
+                patch('urllib.request.urlopen', side_effect=expired), \
+                patch.object(subprocess, 'run', side_effect=retry) as client:
+            setup.prepare_qemu(installer)
+            client.assert_called_once()
+            self.assertEqual(installer.read_bytes(), data)
+
+    def test_backup_download_must_match_its_own_hash(self):
+        data = b'backup installer'
+        installer = self.temp / 'install.exe'
+        with patch.dict(os.environ, SystemRoot=str(self.temp)), \
+                patch.object(setup, 'QEMU_BACKUP_HASH', hashlib.sha256(data).hexdigest()), \
+                patch('urllib.request.urlopen', side_effect=[
+                    TimeoutError(), io.BytesIO(data), TimeoutError(), io.BytesIO(b'invalid')]) as get:
+            setup.prepare_qemu(installer)
+            self.assertEqual(installer.read_bytes(), data)
+            self.assertEqual(get.call_args.args[0], setup.QEMU_BACKUP_URL)
+            with self.assertRaisesRegex(RuntimeError, 'checksum mismatch'):
+                setup.install_qemu()
+        self.popen.assert_not_called()
+
+    def test_local_qemu_is_verified_without_network(self):
+        setup.INPUTS.mkdir()
+        local = setup.INPUTS / setup.QEMU_URL.rsplit('/', 1)[1]
+        data = b'local installer'
+        installer = self.temp / 'install.exe'
+        with patch.object(setup, 'QEMU_HASH', hashlib.sha256(data).hexdigest()), \
+                patch.object(setup, 'download') as get:
+            local.write_bytes(data)
+            setup.prepare_qemu(installer)
+            self.assertEqual(installer.read_bytes(), data)
+            local.write_bytes(b'wrong version')
+            with self.assertRaisesRegex(RuntimeError, 'checksum mismatch'):
+                setup.install_qemu()
+            get.assert_not_called()
+        self.popen.assert_not_called()
+
+    def test_network_failure_explains_local_qemu_recovery(self):
+        with patch.object(setup, 'download', side_effect=setup.DownloadError('connection failed')):
+            with self.assertRaisesRegex(RuntimeError, 'engine-inputs'):
+                setup.install_qemu()
+        self.popen.assert_not_called()
 
     def test_check_only_and_partial_install_never_install(self):
         with patch.object(machine, 'Q', self.temp), patch.object(setup, 'install_qemu') as launch, \
