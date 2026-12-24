@@ -17,6 +17,12 @@ Read [engine setup](docs/engine.md) before testing a real import.
 
 Run `python tools/run_tests.py` from the repository root. Tests that exercise upstream build tools use a pinned Qembian tree in an isolated checkout. Use synthetic inputs for regression tests. Never run tests against a user's phone data.
 
+## Owner-managed work in Developer Options
+
+The project owner maintains the offline patching feature in Developer Options. Do not modify, disable, remove, or revert it without the owner's explicit approval. This also applies to indirect changes during refactoring, merges, and updates.
+
+If you find a technical issue or a conflict, explain its impact and discuss it with the owner before changing the affected code.
+
 ## Publication
 
 Keep all user-facing text, documentation and comments in English. Keep the README short.
