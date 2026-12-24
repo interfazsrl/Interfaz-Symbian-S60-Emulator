@@ -32,7 +32,7 @@ def include(file):
         return file.name in {"app.py", "bridge.py", "machine.py", "setup_engine.py"} or (
             file.name.startswith("studio_") and file.suffix == ".py")
     if file.parts[0] == "guest":
-        return file.suffix.lower() in {".py", ".sh", ".mmp", ".cpp", ".h", ".def", ".txt", ".toml"}
+        return file.suffix.lower() in {".py", ".sh", ".mmp", ".cpp", ".c", ".h", ".def", ".txt", ".toml"}
     if file.parts[0] == "studio":
         return file.suffix == ".py"
     if file.parts[0] == "assets":
@@ -129,6 +129,12 @@ def main():
         folder.mkdir()
         frontend(folder)
         runtime(folder, cache)
+        sys.path.insert(0, str(ROOT))
+        from setup_engine import graphics_packages
+        destination = folder / 'guest/mesa'
+        destination.mkdir()
+        for package in graphics_packages(cache / 'mesa'):
+            shutil.copyfile(package, destination / package.name)
         env = dict(os.environ, QT_QPA_PLATFORM="offscreen")
         test = ("import app, pycdlib, paramiko, setup_engine, studio.camera, studio.help_dialog;"
                 "from vendor.qembian.tools import fiasco;"
@@ -155,6 +161,7 @@ def read_helper(source, remote):
 sftp.put.side_effect = read_helper
 for filename in setup_engine.SCRIPTS:
     setup_engine.send_script(sftp, filename)
+assert all(p.parent == setup_engine.GUEST / 'mesa' for p in setup_engine.graphics_packages(setup_engine.INPUTS))
 for phone in app.PHONES:
     for action in ('build', 'run'):
         task = SimpleNamespace(model=phone, action=action, pairs=[], variant=True,

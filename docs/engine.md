@@ -21,7 +21,9 @@ You can also download [QEMU 11.2.0](https://qemu.weilnetz.de/w64/2026/qemu-w64-s
 
 Setup installs the Symbian development files and builds the phone tools automatically. On the N95 8GB, the first start builds the OpenGL ES renderer for your firmware. The same renderer handles games and animated icons with the virtual SIM on or off.
 
-When updating, keep your existing `.local` folder. The emulator builds any missing helpers from the installed engine. You do not need a separate Nokia SDK.
+The 808 uses a private copy of Mesa that supports OpenGL ES 1.1 and newer contexts together. The x64 ZIP includes these libraries. Source installations download the same packages and verify their checksums.
+
+When updating, keep your existing `.local` folder. The emulator prepares the new components on the first start of the affected phone. You do not need a separate Nokia SDK.
 
 ## Internet in Symbian
 

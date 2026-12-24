@@ -317,6 +317,11 @@ class Runner(QThread):
                 publish_helper(s,ROOT/'guest/studio_net.py','engine/studio_net.py')
                 publish_helper(s,ROOT/'guest/modern_operator.py','engine/modern_operator.py')
                 publish_helper(s,ROOT/'studio_touch.py','engine/studio_touch.py')
+                if self.model.board_code=='RM-807':
+                    from setup_engine import send_graphics
+                    for helper in ('mesa_runtime.py','mesa_check.c'):
+                        publish_helper(s,ROOT/'guest'/helper,'engine/'+helper)
+                    send_graphics(s)
                 if self.model.board_code=='RM-530':
                     publish_helper(s,ROOT/'guest/keyboard_e72.py','engine/keyboard_e72.py')
                 if self.model.board_code=='RM-55':

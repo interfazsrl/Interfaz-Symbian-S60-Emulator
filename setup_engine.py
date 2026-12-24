@@ -7,6 +7,7 @@ import io
 import logging
 import os
 from pathlib import Path
+import secrets
 import shutil
 import socket
 import ssl
@@ -20,6 +21,7 @@ import urllib.request
 import paramiko
 
 import machine
+from guest import mesa_runtime
 
 # QEMU 11.2.0 for Windows x64, pinned to the Windows Package Manager manifest.
 QEMU_URL = 'https://qemu.weilnetz.de/w64/2026/qemu-w64-setup-20261218.exe'
@@ -37,7 +39,8 @@ DEBIAN_HASH = ('95353a3ba8480eb3560ccbb6cff82738d9d0fb066cc30fff9ce8d6978468f8cb
 INPUTS = machine.ROOT / '.local' / 'engine-inputs'
 ARCHIVES = ('PDK_4_0a.zip', 'arm-2009q3-63-arm-none-symbianelf-i686-pc-linux-gnu.tar.bz2')
 GUEST = machine.ROOT / 'guest'
-SCRIPTS = ('bootstrap.sh', 'legacy_container.py', 'build_icons.py', 'build.sh', 'open_package.cpp')
+SCRIPTS = ('bootstrap.sh', 'legacy_container.py', 'build_icons.py', 'build.sh', 'open_package.cpp',
+           'mesa_runtime.py', 'mesa_check.c')
 
 
 class DownloadError(RuntimeError):
@@ -223,6 +226,45 @@ def send_script(sftp, name):
     sftp.putfo(io.BytesIO(data), name)
 
 
+def graphics_packages(cache):
+    """Prefer the release payload. Source builds use the same pinned packages."""
+    for entry, digest in mesa_runtime.PACKAGES.items():
+        name = Path(entry).name
+        path = GUEST / 'mesa' / name
+        if not path.is_file():
+            path = cache / name
+            if not path.is_file():
+                cache.mkdir(parents=True, exist_ok=True)
+                print(f'Downloading {name}...')
+                with tempfile.TemporaryDirectory(dir=cache) as tmp:
+                    part = Path(tmp) / name
+                    download('https://deb.debian.org/debian/pool/main/' + entry, part)
+                    mesa_runtime.verify(part, digest)
+                    part.replace(path)
+        mesa_runtime.verify(path, digest)
+        yield path
+
+
+def send_graphics(sftp):
+    """Handle both a new engine and the first 808 launch after an upgrade."""
+    try:
+        sftp.stat('engine/' + mesa_runtime.DEST.as_posix() + '/.ready')
+        return
+    except FileNotFoundError:
+        pass
+    for path in graphics_packages(INPUTS):
+        temp = path.name + '.' + secrets.token_hex(10) + '.tmp'
+        try:
+            sftp.put(str(path), temp)
+            sftp.posix_rename(temp, path.name)
+        except Exception:
+            try:
+                sftp.remove(temp)
+            except OSError:
+                pass
+            raise
+
+
 def provision():
     folder = machine.STAGING
     folder.mkdir(exist_ok=True, parents=True)
@@ -238,6 +280,7 @@ def provision():
         with client.open_sftp() as sftp:
             for name in SCRIPTS:
                 send_script(sftp, name)
+            send_graphics(sftp)
             for name in ARCHIVES:
                 path = INPUTS / name
                 if path.is_file():

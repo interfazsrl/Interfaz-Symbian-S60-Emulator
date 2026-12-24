@@ -17,7 +17,7 @@ import paramiko
 
 import machine
 import setup_engine as setup
-from guest import legacy_container
+from guest import legacy_container, mesa_runtime
 
 
 class SetupTests(unittest.TestCase):
@@ -202,12 +202,17 @@ class SetupTests(unittest.TestCase):
 
     def test_fresh_setup_installs_graphics_and_agent_tools_without_phone_firmware(self):
         with patch.object(setup, 'download_base'), patch.object(setup, 'appliance') as vm, \
+                patch.object(shutil, 'disk_usage', return_value=Mock(free=50 * 1024**3)), \
+                patch.object(setup, 'send_graphics') as graphics, \
                 patch.object(machine, 'execute', return_value=0) as execute, \
                 patch.object(machine, 'prepare'):
             setup.provision()
         client = vm.return_value.__enter__.return_value
         sftp = client.open_sftp.return_value.__enter__.return_value
+        graphics.assert_called_once_with(sftp)
         files = {call.args[1]: call.args[0].getvalue() for call in sftp.putfo.call_args_list}
+        self.assertIn(b'python3 "$HOME/mesa_runtime.py"', files['bootstrap.sh'])
+        self.assertLessEqual({'mesa_check.c', 'mesa_runtime.py'}, files.keys())
         self.assertIn(b'python3 "$HOME/build_icons.py" --prepare', files['bootstrap.sh'])
         self.assertIn(b'bash "$HOME/build.sh" agent', files['bootstrap.sh'])
         self.assertLessEqual({'build_icons.py', 'build.sh', 'open_package.cpp'}, files.keys())
@@ -215,6 +220,52 @@ class SetupTests(unittest.TestCase):
         self.assertFalse(any(b'\r\n' in data for data in files.values()))
         execute.assert_called_once_with(client, 'bash bootstrap.sh')
         self.assertTrue(self.vm.is_dir())
+
+    def test_graphics_upgrade_uses_bundled_packages_once_without_network(self):
+        test = self.temp / 'mesa' / 'renderer.deb'
+        test.parent.mkdir()
+        test.write_bytes(b'graphics')
+        packages = {'m/test/renderer.deb': hashlib.sha256(test.read_bytes()).hexdigest()}
+        sftp = Mock()
+        sftp.stat.side_effect = [FileNotFoundError(), None, FileNotFoundError()]
+        with patch.object(setup, 'GUEST', self.temp), patch.object(setup, 'download') as get, \
+                patch.object(mesa_runtime, 'PACKAGES', packages):
+            setup.send_graphics(sftp)
+            setup.send_graphics(sftp)
+            test.write_bytes(b'invalid')
+            with self.assertRaisesRegex(RuntimeError, 'checksum mismatch'):
+                setup.send_graphics(sftp)
+        get.assert_not_called()
+        sftp.put.assert_called_once()
+        source, remote = sftp.put.call_args.args
+        self.assertEqual(source, str(test))
+        sftp.posix_rename.assert_called_once_with(remote, test.name)
+
+    def test_source_graphics_download_is_checked_before_caching(self):
+        packages = {'m/test/renderer.deb': hashlib.sha256(b'correct').hexdigest()}
+        cache = self.temp / 'cache'
+        with patch.object(setup, 'GUEST', self.temp), patch.object(mesa_runtime, 'PACKAGES', packages), \
+                patch.object(setup, 'download') as download:
+            download.side_effect = lambda url, dst: dst.write_bytes(b'invalid')
+            with self.assertRaisesRegex(RuntimeError, 'checksum mismatch'):
+                list(setup.graphics_packages(cache))
+            self.assertFalse((cache / 'renderer.deb').exists())
+            download.side_effect = lambda url, dst: dst.write_bytes(b'correct')
+            for _ in range(2):
+                self.assertEqual(list(setup.graphics_packages(cache)), [cache / 'renderer.deb'])
+            self.assertEqual(download.call_count, 2)
+
+    def test_graphics_environment_is_local_to_the_808_command(self):
+        original = dict(os.environ)
+        command = ['python3', 'sydb.py']
+        with patch.object(mesa_runtime, 'install') as prepare:
+            result = mesa_runtime.start_command(command)
+        prepare.assert_called_once_with()
+        self.assertEqual(result[0], 'env')
+        self.assertEqual(result[-2:], command)
+        self.assertTrue(result[1].startswith('LD_LIBRARY_PATH='))
+        self.assertTrue(result[2].startswith('LIBGL_DRIVERS_PATH='))
+        self.assertEqual(dict(os.environ), original)
 
     def test_legacy_mirror_preserves_both_stable_and_lts_versions(self):
         indexes = '\n\n'.join(

@@ -125,6 +125,7 @@ done
 test -x build/tools/elf2e32/elf2e32_next
 python3 -c 'from PyQt6 import QtCore, QtGui'
 echo 'Installing Symbian graphics and phone tools...'
+python3 "$HOME/mesa_runtime.py"
 python3 "$HOME/build_icons.py" --prepare
 bash "$HOME/build.sh" agent
 bash "$HOME/build.sh" opener

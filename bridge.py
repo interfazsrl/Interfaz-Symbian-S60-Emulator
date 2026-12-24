@@ -398,6 +398,9 @@ try:
                 daemon=True)
         # Qembian documents a startup loop on the 808 with software composition.
         graphics='host' if model.split('@')[0] in ('nokia-n95-8gb-rm320','nokia-808-rm807') else 'soft'
+        if model.partition('@')[0]=='nokia-808-rm807':
+            import mesa_runtime
+            start_command=mesa_runtime.start_command(start_command)
         from contextlib import nullcontext
         with studio_net.virtual_sim(name,model) if online else nullcontext() as port:
             run(*start_command,'start','--no-wait','--audio',sound.driver,'--gl',graphics,*graphics_rom,*(agent_flags or []))

@@ -15,6 +15,14 @@ and [Qt for Python](https://code.qt.io/cgit/pyside/pyside-setup.git/tree/?h=v6.1
 To use a compatible modified library, close the app and replace the corresponding
 library in the extracted runtime directory.
 
+For the 808, `guest/mesa` in the x64 release contains unmodified Debian 12
+amd64 packages for [Mesa](https://deb.debian.org/debian/pool/main/m/mesa/),
+[LLVM 15](https://deb.debian.org/debian/pool/main/l/llvm-toolchain-15/) and
+[XCB](https://deb.debian.org/debian/pool/main/libx/libxcb/). The linked archives
+provide the corresponding sources. Each package includes its copyright and
+license notices under `usr/share/doc`. Setup extracts these files into a
+private directory in the engine.
+
 The setup tool obtains additional build dependencies separately. Their upstream
 licenses apply. Nokia firmware is supplied by the user. Product names and
 trademarks belong to their respective owners.

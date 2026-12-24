@@ -13,6 +13,7 @@
 *.vhd*
 *.img
 *.iso
+*.deb
 *.raw
 *.dmp
 *.dump
