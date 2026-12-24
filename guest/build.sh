@@ -15,7 +15,8 @@ mode=${1:-opener}
 libs=(euser efsrv apgrfx apparc scppnwdl drtaeabi dfpaeabi)
 case "$mode" in
     agent) libs+=(ws32 avkon viewcli) ;;
-    opener) ;;
+    gravity) libs+=(centralrepository); SC_EXCEPTIONS=1 ;;
+    opener|probe) ;;
     *) sc_die "Unknown phone helper: $mode" ;;
 esac
 
@@ -68,7 +69,13 @@ if [[ $mode == agent ]]; then
     build_helper boothook "$src/boothook.cpp" 0xe0001db9 --sid 0x10272c04 --caps All-TCB
 else
     sed -n '/^GLREF_C TInt Main();/,/^extern "C" void DaHandleException/p' "$src/dbset.cpp" > "$OBJ/entry.inc"
-    build_helper ifzopen "$HERE/open_package.cpp" 0xe0a70221
+    if [[ $mode == probe ]]; then
+        build_helper ifzstats "$HERE/resource_probe.cpp" 0xe0a70223
+    elif [[ $mode == gravity ]]; then
+        build_helper ifzgravity "$HERE/gravity.cpp" 0xe0a70224 --caps ReadDeviceData
+    else
+        build_helper ifzopen "$HERE/open_package.cpp" 0xe0a70221
+    fi
 fi
 # Only publish finished binaries. Multiple phones may start at the same time.
 mv -f "$OBJ"/*.exe "$OUT/"

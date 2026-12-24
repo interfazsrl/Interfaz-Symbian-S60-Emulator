@@ -1,4 +1,5 @@
 """Exercise handset rotation without a ROM, a running phone or saved profiles."""
+from math import cos, radians, sin
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest import TestCase
@@ -6,7 +7,7 @@ from unittest.mock import patch
 import warnings
 
 from PySide6.QtCore import QPoint, QPointF, Qt
-from PySide6.QtGui import QColor, QImage, QPainter, QWheelEvent
+from PySide6.QtGui import QColor, QImage, QPainter, QTransform, QWheelEvent
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
 
@@ -169,6 +170,84 @@ class TestRotation(TestCase):
         self.assertEqual(self.f.pan, QPointF())
         self.assertEqual(self.f.quarters(), 1)
 
+    def test_display_region_rotation_moves_pixels_touch_and_repaint_together(self):
+        self.f.set_angle(90)
+        touches = []
+        self.f.touch.connect(lambda *args: touches.append(args))
+        for turns in range(4):
+            with self.subTest(turns=turns):
+                base = self.f.points(self.f.zones['display']).boundingRect()
+                lcd = self.f.region('display').boundingRect()
+                self.assertAlmostEqual(lcd.width(), base.height())
+                self.assertAlmostEqual(lcd.height(), base.width())
+                with patch.object(self.f, 'update', wraps=self.f.update) as request:
+                    self.f.set_frame(self.f.frame)
+                    self.assertTrue(request.call_args.args[0].contains(lcd.toAlignedRect()))
+                rendered = self.f.grab().toImage()
+                for x, y, color in self.colors:
+                    u, v = .25+.5*x, .25+.5*y
+                    sample = point_in(lcd, u, v, (turns+1)%4)
+                    self.assertEqual(self.f.hit(sample), 'display')
+                    self.assertEqual(rendered.pixelColor((sample*rendered.devicePixelRatio()).toPoint()),
+                                     QColor(color))
+                    QTest.mouseClick(self.f, Qt.LeftButton, pos=sample.toPoint())
+                    self.assertEqual([down for _, _, down in touches], [True, False])
+                    for tx, ty, _ in touches:
+                        self.assertAlmostEqual(tx/32767, u, delta=.005)
+                        self.assertAlmostEqual(ty/32767, v, delta=.005)
+                    touches.clear()
+            self.w.rotate_right.trigger()
+
+    def test_key_rotation_and_editing_on_a_non_square_skin(self):
+        self.w.skin.trigger()
+        ed = self.w.editor
+        ed.load(self.f.image, {'1': rect(.3, .46, .4, .08), '2': rect(.1, .1, .1, .1)})
+        ed.pick('1')
+        other = self.f.region('2')
+        base = self.f.region('1').boundingRect()
+        ed.turn_right.click()
+        self.assertEqual(self.f.hit(base.center()+QPointF(0, .4*base.width())), '1')
+        self.assertEqual(self.f.hit(base.center()+QPointF(.4*base.width(), 0)), '')
+        ed.angle_field.setValue(-36)
+        before = self.f.region('1')
+        edge = before[1]-before[0]
+        self.assertAlmostEqual(edge.x(), base.width()*cos(radians(-36)))
+        self.assertAlmostEqual(edge.y(), base.width()*sin(radians(-36)))
+        end = before[0].toPoint() - QPoint(9, 3)
+        QTest.mousePress(self.f, Qt.LeftButton, pos=before[0].toPoint())
+        QTest.mouseMove(self.f, end)
+        QTest.mouseRelease(self.f, Qt.LeftButton, pos=end)
+        after = self.f.region('1')
+        self.assertLess((after[0]-QPointF(end)).manhattanLength(), .01)
+        for i in (1, 2, 3):
+            self.assertLess((after[i]-before[i]).manhattanLength(), .01)
+        self.assertEqual(self.f.region('2'), other)
+        self.f.undo()
+        self.assertEqual(self.f.region('1'), before)
+        self.f.remove_zone()
+        self.assertFalse(ed.angle_field.isEnabled())
+        self.assertNotIn('1', self.f.angles)
+        self.f.undo()
+        self.assertEqual(ed.angle_field.value(), -36)
+        ed.reset_angle.click()
+        self.assertEqual(self.f.angles, {})
+        self.assertEqual(self.f.region('1').boundingRect(), base)
+
+    def test_tilted_screen_resize_keeps_opposite_corner_and_excludes_empty_edges(self):
+        self.w.skin.trigger()
+        self.w.editor.load(self.f.image, {'display': rect(.25, .30, .50, .40)})
+        self.w.editor.angle_field.setValue(28)
+        before = self.f.region('display')
+        self.assertEqual(self.f.hit(before.boundingRect().topLeft()+QPointF(3, 3)), '')
+        end = before[0].toPoint() - QPoint(9, 14)
+        QTest.mousePress(self.f, Qt.LeftButton, pos=before[0].toPoint())
+        QTest.mouseMove(self.f, end)
+        QTest.mouseRelease(self.f, Qt.LeftButton, pos=end)
+        after = self.f.region('display')
+        self.assertLess((after[0]-QPointF(end)).manhattanLength(), .01)
+        self.assertLess((after[2]-before[2]).manhattanLength(), .01)
+        self.assertEqual(self.f.angles, {'display': 28})
+
     def test_shortcuts_reset_and_upright_editor(self):
         QTest.keyClick(self.f, Qt.Key_R, Qt.ControlModifier)
         self.assertEqual(self.f.quarters(), 1)
@@ -183,6 +262,61 @@ class TestRotation(TestCase):
         self.assertEqual(self.f.quarters(), 3)
         QTest.keyClick(self.f, Qt.Key_0, Qt.ControlModifier)
         self.assertEqual(self.f.quarters(), 0)
+
+    def test_n95_media_screen_is_upright_with_player_keys_on_the_left(self):
+        body = QImage(400, 800, QImage.Format_RGB32)
+        body.fill(QColor('black'))
+        with QPainter(body) as painter:
+            painter.fillRect(360, 360, 40, 80, QColor('magenta'))
+        landscape = QImage(320, 240, QImage.Format_RGB32)
+        with QPainter(landscape) as painter:
+            for x, y, color in self.colors:
+                painter.fillRect(160*x, 120*y, 160, 120, QColor(color))
+        # Both N95 boards deliver landscape via a portrait framebuffer.
+        raw = landscape.transformed(QTransform().rotate(-90))
+        for code in ('RM-320', 'RM-159'):
+            self.choose(code)
+            self.w.view.setCurrentText('Media')
+            self.f.load(body, {'display': rect(.2, .3, .6, .4),
+                               'f16': rect(.9, .45, .1, .1), 'play': rect(.4, .05, .2, .1)})
+            self.w.show_frame(raw)
+            for turns in range(4):
+                with self.subTest(code=code, turns=turns):
+                    bezel = self.f.geom()
+                    camera = point_in(bezel, .5, .05, turns)
+                    self.assertEqual(self.f.hit(camera), 'f16')
+                    self.assertEqual(self.f.hit(point_in(bezel, .1, .5, turns)), 'play')
+                    rendered = self.f.grab().toImage()
+                    scale = rendered.devicePixelRatio()
+                    self.assertEqual(rendered.pixelColor((camera*scale).toPoint()), QColor('magenta'))
+                    lcd = self.f.points(self.f.zones['display']).boundingRect()
+                    for x, y, color in self.colors:
+                        sample = point_in(lcd, .2+.6*x, .2+.6*y, turns)
+                        self.assertEqual(rendered.pixelColor((sample*scale).toPoint()), QColor(color))
+                self.w.rotate_right.trigger()
+            self.w.view.setCurrentText('Keypad')
+            self.assertEqual(self.f.quarters(), 0)
+            self.w.show_frame(raw)
+            lcd = self.f.points(self.f.zones['display']).boundingRect()
+            rendered = self.f.grab().toImage()
+            for x, y, color in self.colors:
+                sample = point_in(lcd, .2+.6*x, .2+.6*y, 3)
+                self.assertEqual(rendered.pixelColor((sample*rendered.devicePixelRatio()).toPoint()), QColor(color))
+
+    def test_n95_portrait_and_landscape_lcd_track_the_bezel_in_every_slide(self):
+        for code in ('RM-159', 'RM-320'):
+            self.choose(code)
+            for view in ('Closed', 'Keypad', 'Media'):
+                self.w.view.setCurrentText(view)
+                for turn in range(4):
+                    with self.subTest(model=code, slide=view, rotation=turn):
+                        bezel = (turn - int(view == 'Media')) % 4
+                        self.w.panel_orientation(False)
+                        self.assertEqual(self.f.quarters(lcd=True), bezel)
+                        self.w.panel_orientation(True)
+                        self.assertEqual(self.f.quarters(lcd=True), 1 if bezel % 2 else bezel)
+                        self.assertEqual(self.f.quarters(), bezel)
+                    self.w.rotate_right.trigger()
 
     def test_media_view_has_its_own_default_orientation(self):
         self.choose('RM-320')

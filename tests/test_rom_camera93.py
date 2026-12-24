@@ -240,6 +240,41 @@ class CameraXipTests(TestCase):
                 self.assertEqual(struct.unpack_from('<II', result, start+i*8), (0xe51ff004, expected))
         self.assertEqual(struct.unpack_from('<I', result, 4096+8)[0], self.base+4096+88)
 
+    def add_device_mode_plugin(self):
+        self.modules['devicemodehandlerplugin.dll'] = dict(
+            uid3=0x10207133, code=self.base+2048, codesize=256)
+        # Identical sensor imports in a different client must remain untouched.
+        self.modules['other.dll'] = dict(uid3=0x20000001, code=self.base+2304, codesize=256)
+        for offset in (2048, 2304):
+            self.kernel[offset:offset+32] = self.kernel[1536:1568]
+            struct.pack_into('<I', self.kernel, offset+64, 0x20000581)
+
+    def test_n95_device_mode_only_rebinds_sensor_discovery_and_creation(self):
+        self.add_device_mode_plugin()
+        original = bytes(self.kernel)
+        expected = bytearray(_xip(self.kernel, self.provider))
+        self.assertEqual(expected[2048:2560], original[2048:2560])
+        for i, index in enumerate((10, 11)):
+            address = self.base + len(self.kernel) + 80 + 4*(index-1)
+            struct.pack_into('<I', expected, 2048+i*8+4, address)
+        struct.pack_into('<I', expected, 2048+64, 0xe0a70224)
+        self.assertEqual(_xip(self.kernel, self.provider, n95=True), expected)
+        self.assertEqual(self.kernel, original)
+
+    def test_n95_device_mode_ignores_unknown_plugin_uid(self):
+        self.add_device_mode_plugin()
+        self.modules['devicemodehandlerplugin.dll']['uid3'] += 1
+        self.assertEqual(_xip(self.kernel, self.provider, n95=True),
+                         _xip(self.kernel, self.provider))
+
+    def test_n95_device_mode_ignores_unknown_sensor_uid(self):
+        self.add_device_mode_plugin()
+        # CamMojave independently rejects a sensor API it does not recognize.
+        del self.modules['cammojave.exe']
+        self.modules['rrsensorapi.dll']['uid3'] += 1
+        self.assertEqual(_xip(self.kernel, self.provider, n95=True),
+                         _xip(self.kernel, self.provider))
+
     def test_missing_sensor_and_ambiguous_import_are_rejected(self):
         del self.modules['rrsensorapi.dll']
         with self.assertRaisesRegex(ValueError, 'sensor'):

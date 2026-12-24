@@ -8,6 +8,7 @@ import machine
 from .devices import ROOT,DATA
 from .skins import save_json
 from .memory import phone_mb, storage_mb
+from . import resources
 from .variants import active, variant_id, route, roles
 import socket
 import threading
@@ -123,6 +124,9 @@ def poweroff():
 
 class Runner(QThread):
     activity=Signal(str,str)
+    resource_sample=Signal(dict)
+    resource_message=Signal(str)
+    n95_landscape=Signal(bool)
     bt_state=Signal(int)
     bt_file=Signal(str,bytes)
     bt_message=Signal(str)
@@ -147,6 +151,10 @@ class Runner(QThread):
         self.stopping=False
         self.camera_available=False
         self.audio=PhoneAudio(self) if action=='run' else None
+        self.controls=resources.load(model) if action=='run' else None
+        self.pose=0
+        if self.audio:
+            self.audio.configure(self.controls['volume'],self.controls['buffer_ms'])
         self.online=False
         self.operator=None
         self.bluetooth=False
@@ -158,6 +166,17 @@ class Runner(QThread):
         self._sensor=None
         self.available=False
         self.diagnostic=b''
+    def set_pose(self,angle):
+        if self.action=='run' and not self.stopping and resources.has_accelerometer(self.model) and self.pose!=angle:
+            self.pose=angle
+            self.send('gravity-view',angle)
+    def apply_resources(self,settings):
+        if self.stopping or self.action!='run':return
+        current=resources.normalize(self.model,settings)
+        self.audio.configure(current['volume'],current['buffer_ms'])
+        if resources.runtime(current)!=resources.runtime(self.controls):
+            self.send('resources-config',resources.runtime(current))
+        self.controls=current
     def camera_frame(self,image):
         with self._camera_lock:
             if not self.camera_available or self.stopping:return False
@@ -251,11 +270,22 @@ class Runner(QThread):
 
     def read_notifications(self,data,ssh=None):
         lines=(self.diagnostic+data).split(b'\n')
-        self.diagnostic=lines.pop()[-8192:]
+        # A Symbian process list can span several SSH reads.
+        self.diagnostic=lines.pop()[-65536:]
         for line in lines:
             if not line.startswith(b'STUDIO ') or self.stopping:continue
             try:event,value=json.loads(line[7:])
             except (TypeError,ValueError):continue
+            if event=='resources' and isinstance(value,dict):
+                self.resource_sample.emit(value)
+                continue
+            if event=='n95-landscape' and type(value) is bool and self.model.board_code in ('RM-159','RM-320'):
+                self.n95_landscape.emit(value)
+                continue
+            if event=='resource-message' and isinstance(value,str):
+                self.resource_message.emit(value[:240])
+                self.activity.emit('Resources',value[:240])
+                continue
             if event=='storage' and isinstance(value,list) and len(value)==2 and all(type(n) is int and 0<=n<=65536 for n in value):
                 try:
                     state=json.loads(self.model.state.read_text(encoding='utf-8'))
@@ -305,6 +335,8 @@ class Runner(QThread):
             publish_helper(s,ROOT/'bridge.py','engine/studio-bridge.py')
             publish_helper(s,ROOT/'studio_nand.py','engine/studio_nand.py')
             if self.action=='run':
+                for helper in ('studio_resources.py','studio_graphics.py','studio_gravity.py'):
+                    publish_helper(s,ROOT/helper,'engine/'+helper)
                 publish_helper(s,ROOT/'guest/studio_audio.py','engine/studio_audio.py')
                 if self.bluetooth:
                     radio=('legacy_bluetooth' if self.model.legacy else
@@ -395,9 +427,9 @@ class Runner(QThread):
                         publish_helper(s,ROOT/'guest'/helper,'engine/'+helper)
                     publish_helper(s,ROOT/'guest/build_icons.py','engine/studio_icons.py')
                     publish_helper(s,ROOT/'guest/startup_rom.py','engine/studio_startup.py')
-                    for name in ('studio_live.py','studio_memory.py'):
+                    for name in ('studio_live.py','studio_memory.py','studio_probe.py'):
                         publish_helper(s,ROOT/name,'engine/'+name)
-                    for name in ('build.sh','open_package.cpp'):
+                    for name in ('build.sh','open_package.cpp','resource_probe.cpp','gravity.cpp'):
                         publish_helper(s,ROOT/'guest'/name,'engine/studio-guest/'+name)
             if not self.pairs:return
             base=('incoming/' if self.action=='build' else 'packages/')+self.instance
@@ -441,11 +473,15 @@ class Runner(QThread):
         channel=ssh.get_transport().open_session()
         args=['python3','-u','studio-bridge.py',action,self.engine,self.instance]
         if action!='build':args.extend(map(str,(self.memory,*self.storage)))
+        env=[]
         if action=='run' and self.online:
             args.append('--internet')
             if self.operator:
-                args[:0]=['env','IFZ_OPERATOR='+self.operator]
+                env.append('IFZ_OPERATOR='+self.operator)
         if action=='run' and self.bluetooth and model.engine:args.append('--bluetooth')
+        if action=='run' and resources.runtime(self.controls)!=resources.runtime(resources.ORIGINAL):
+            env.append('IFZ_RESOURCES='+json.dumps(resources.runtime(self.controls),separators=(',',':')))
+        if env:args[:0]=['env',*env]
         if action=='build':
             files={role:name for (role,_),(_,name) in zip(roles(model),self.pairs)}
             args.append(json.dumps(files,separators=(',',':')))

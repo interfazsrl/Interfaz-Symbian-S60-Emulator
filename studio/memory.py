@@ -122,10 +122,14 @@ def storage_mb(phone, data=None):
     return tuple(result)
 
 
-def save(phone, phone_value, engine_value, internal=None, external=None):
+def save(phone, phone_value, engine_value, internal=None, external=None, *, controls=None):
     from .skins import save_json
     data = load()
     updates = {phone.id: phone_value, 'engine': engine_value}
+    if controls is not None:
+        from .resources import normalize
+        clean = normalize(phone, controls)
+        updates[phone.id + '.resources'] = clean if clean != normalize(phone, {}) else None
     if phone_mb(phone, updates) != phone_value or engine_mb(updates) != engine_value:
         raise ValueError('Memory size is outside the supported range.')
     for suffix, value, drive in zip(('.internal', '.external'), (internal, external), _board_storage(phone)):

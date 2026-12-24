@@ -1,4 +1,4 @@
-"""A portable skin consists of one optional front photo and normalised polygons."""
+"""Skin regions use normalised points and optional clockwise angles in degrees."""
 from __future__ import annotations
 from PySide6.QtCore import Qt,QPointF,QRectF,QBuffer,QIODevice,QByteArray
 from PySide6.QtGui import QImage,QPainter,QPainterPath,QPen,QColor,QLinearGradient,QFont,QPolygonF,QImageReader
@@ -30,7 +30,7 @@ def save_json(file,data):
     t=f.with_suffix(f.suffix+'.tmp')
     t.write_text(json.dumps(data,ensure_ascii=False,allow_nan=False,indent=2),encoding='utf-8')
     os.replace(t,f)
-def load_skin(file,*,with_size=False):
+def load_skin(file,*,with_size=False,with_angles=False):
     if Path(file).stat().st_size>65000000:raise ValueError('File too large.')
     s=json.loads(Path(file).read_text(encoding='utf-8-sig'))
     if s.get('schema')!=1 or not isinstance(s.get('zones'),dict):raise ValueError('Unknown format.')
@@ -41,19 +41,27 @@ def load_skin(file,*,with_size=False):
         if k not in KEYS or not 3<=len(pts)<=128 or not all(len(p)==2 and all(isinstance(v,(float,int)) and 0<=v<=1 for v in p) for p in pts):
             raise ValueError('Invalid coordinates for '+k)
         if bounds(pts).width()<.001 or bounds(pts).height()<.001:raise ValueError('Region too small.')
+    angles=s.get('angles',{})
+    if not isinstance(angles,dict) or any(
+        key not in s['zones'] or type(a) is not int or not -359<=a<=359
+        for key,a in angles.items()
+    ):
+        raise ValueError('Invalid region rotation.')
     img=QImage.fromData(base64.b64decode(s['image'],validate=True),'PNG')
     if img.isNull():raise ValueError('Missing or damaged image.')
-    if with_size:return img,s['zones'],tuple(size)
-    return img,s['zones']
+    result=(img,s['zones'])
+    if with_size:result+=(tuple(size),)
+    if with_angles:result+=({k:a for k,a in angles.items() if a},)
+    return result
 
 def saved_skin(phone,path):
     """Older versions also saved the untouched generic drawing as a skin."""
-    image,zones,size=load_skin(path,with_size=True)
-    if size==DEFAULT_SIZE:
+    image,zones,size,angles=load_skin(path,with_size=True,with_angles=True)
+    if size==DEFAULT_SIZE and not angles:
         classic,layout=front(phone.title,*phone.size,phone.touch)
         if zones==layout and image.size()==classic.size() and image.convertToFormat(classic.format())==classic:
             return None
-    return image,zones,size
+    return image,zones,size,angles
 
 def front(model,width,height,touch=False):
     """Draw the default face at 2x; buttons and hit shapes share coordinates."""

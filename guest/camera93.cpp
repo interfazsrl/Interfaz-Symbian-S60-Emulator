@@ -590,9 +590,8 @@ EXPORT_C CCamera* CCamera::NewDuplicateL(MCameraObserver& obs,TInt handle)
 EXPORT_C CCamera* CCamera::NewDuplicateL(MCameraObserver2& obs,TInt handle)
     { return NewL(obs,handle-1,0); }
 
-// N95 CamMojave also opens the older RRSensorApi unconditionally. Only
-// this client receives the fixed orientation sensor. Other applications
-// still see the firmware's standard API.
+// CamMojave and the N95 device-mode handler use the older RRSensorApi.
+// SysAp requests the orientation channel by ID before subscribing to it.
 namespace {
 struct TSensorInfo
     {
@@ -610,8 +609,9 @@ public:
 extern "C" EXPORT_C void IFZListL(RArray<TSensorInfo>& list)
     {
     TSensorInfo entry;
-    entry.iType=1;
-    entry.iId=1;
+    const TBool modeHandler=RProcess().SecureId().iId==0x100058f3;
+    entry.iType=modeHandler ? 0x10010fff : 1;
+    entry.iId=modeHandler ? 0x303e : 1;
     entry.iName.Copy(_L("Orientation"));
     User::LeaveIfError(list.Append(entry));
     }

@@ -18,6 +18,8 @@ For a source checkout, follow [From source](docs/engine.md#from-source).
 
 Use **Add profile** below the phone list to enter a name and product code. Choose a similar phone to reuse its controls and firmware file mapping. Compatibility varies by model and firmware.
 
+Open **Resources** to monitor the phone, adjust performance or simulate motion. On the N95 and N95 8GB, set **Rotate screen** to **Automatic** in Symbian and choose **Sensors > Follow phone** in the emulator.
+
 Internet and Bluetooth are off by default. On supported phones, Symbian apps can start the host webcam automatically. Turn off **Automatic camera access** in the menu to share it manually.
 
 ## Screenshots

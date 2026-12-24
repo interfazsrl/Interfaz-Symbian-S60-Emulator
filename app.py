@@ -38,6 +38,7 @@ HOST={Qt.Key_Up:'up',Qt.Key_Down:'down',Qt.Key_Left:'left',Qt.Key_Right:'right',
 E72_HOST={Qt.Key_Shift:'shift',Qt.Key_Comma:'comma',Qt.Key_Period:'dot',
           Qt.Key_Question:'question',Qt.Key_Apostrophe:'apostrophe',Qt.Key_At:'at',
           Qt.Key_Exclam:'exclamation',Qt.Key_F1:'fn',Qt.Key_F14:'sym'}
+ARROWS=('up','right','down','left')
 N93_VIEWS={Qt.Key_F13:'Landscape',Qt.Key_F14:'Open',Qt.Key_F17:'Camera 90'}
 N93_ANGLES={'Landscape':90,'Camera 90':-90}
 
@@ -63,6 +64,7 @@ class Studio(QMainWindow):
         self.live_ready=False;self.sending_package=False;self.flip_frame=None
         self.camera_window=None
         self.bt_window=None
+        self.resource_window=None
         self.activity=ActivityLog(self)
         self.companion=None
         self.camera_idle=QTimer(self)
@@ -139,8 +141,7 @@ class Studio(QMainWindow):
         self.menu_button.setStyleSheet('QPushButton {padding:0px;} QPushButton::menu-indicator {image:none;width:0px;}')
         self.menu=PhoneMenu(self.menu_button)
         self.menu_button.setMenu(self.menu)
-        self.ram=self.menu.addAction('Memory',self.memory_dialog)
-        self.ram.setToolTip('Set phone RAM, storage and local engine RAM')
+        self.ram=self.menu.addAction('Resources',self.memory_dialog)
         self.rom=self.menu.addAction('Import ROM',self.import_rom)
         self.rom_folder=self.menu.addAction('Open ROM folder',self.open_rom_folder)
         self.package=self.menu.addAction('Add package',self.send_package)
@@ -232,6 +233,7 @@ class Studio(QMainWindow):
         self.release()
         self.face.cancel()
         self.face.rotation=(self.face.rotation+step)%4 if step else 0
+        self.update_pose()
         self.face_fit()
         self.reset_rotation.setEnabled(bool(self.face.rotation))
         angle=self.face.rotation*90
@@ -273,6 +275,7 @@ class Studio(QMainWindow):
         self.face.setFocus()
     def choose(self,i):
         if i<0:return
+        if self.resource_window:self.resource_window.close()
         if self.camera_window:self.camera_window.close()
         m=PHONES[i];self.phone=m
         self.flip_frame=None
@@ -287,6 +290,15 @@ class Studio(QMainWindow):
         self.view.blockSignals(False)
         self.editor.model_changed(m);self.state()
         self.face.setFocus()
+    def update_pose(self):
+        if self.worker and self.worker.action=='run' and not self.worker.stopping:
+            self.worker.set_pose((self.face.rotation*90 - (90 if self.view.currentText()=='Media' else 0))%360)
+    def panel_orientation(self,landscape):
+        if self.face.quarters()==1 and bool(self.face.n95_landscape)!=landscape:
+            # Release with the original mapping before reversing the pad.
+            for k in self.face.down.intersection(ARROWS):self.key(k,False)
+        self.face.n95_landscape=landscape
+        self.face.update()
     def send_view_key(self,action):
         code=qcode(self.phone,action)
         if code and self.worker and self.worker.action=='run' and not self.worker.stopping and not self.face.frame.isNull():
@@ -317,6 +329,7 @@ class Studio(QMainWindow):
             if self.flip_frame is not None:self.show_flip_frame(view)
             self.send_view_key(FLIP_KEYS[view])
         elif was_media!=(view=='Media'):self.send_view_key('media-open' if view=='Media' else 'media-close')
+        self.update_pose()
         self.face.setFocus()
         self.state()
     def package_state(self):
@@ -379,7 +392,8 @@ class Studio(QMainWindow):
         self.start.setObjectName('stop' if playing else 'primary')
         self.start.style().unpolish(self.start);self.start.style().polish(self.start)
         self.start.setEnabled(running or (not busy and ready))
-        self.ram.setEnabled(not self.companion)
+        self.ram.setEnabled(not busy or running)
+        if self.resource_window:self.resource_window.bind(self.worker if running else None)
         if self.companion:
             peer=self.companion
             self.add.setEnabled(False)
@@ -599,6 +613,7 @@ class Studio(QMainWindow):
         w.message.connect(self.engine_message);w.failed.connect(self.failure);w.success.connect(self.result)
         w.frame.connect(self.show_frame);w.finished.connect(self.finished)
         if action=='run':
+            w.n95_landscape.connect(self.panel_orientation)
             w.online=self.internet.isChecked()
             w.operator=operator_name(self.layout_settings)
             w.bluetooth=self.bluetooth.isChecked()
@@ -639,9 +654,11 @@ class Studio(QMainWindow):
             view=self.view.currentText()
             if view=='Media':self.send_view_key('media-open')
             elif self.phone.board_code=='RM-55' and view!='Open':self.send_view_key(FLIP_KEYS[view])
+            self.update_pose()
     def finished(self):
         self.viewfinder_closed()
         self.stop_camera()
+        self.face.n95_landscape=None
         self.flip_frame=None
         self.fps_timer.stop()
         self.face.fps.hide()
@@ -664,7 +681,12 @@ class Studio(QMainWindow):
         else:self.face.down.discard(k)
         self.face.update()
         if self.worker and self.worker.action=='run' and not self.worker.stopping and not self.face.frame.isNull():
-            code=qcode(self.phone,k)
+            # Both N95 landscape poses use the same Avkon layout. When the
+            # camera keys are underneath, the physical pad is upside down.
+            route=k
+            if k in ARROWS and self.face.n95_landscape and self.face.quarters()==1:
+                route=ARROWS[(ARROWS.index(k)+2)%4]
+            code=qcode(self.phone,route)
             if code and k in ('f15','f16') and self.phone.board_code in ('RM-159','RM-320'):
                 # The N95 shutter makes two contacts. Keep the focus contact
                 # closed until both the half press and full press are released.
@@ -701,8 +723,7 @@ class Studio(QMainWindow):
                 if self.phone.board_code=='RM-807' and e.key()==Qt.Key_F13:k='lock'
                 if self.phone.board_code=='RM-530':k=E72_HOST.get(e.key(),k)
                 if k:
-                    arrows=('up','right','down','left')
-                    if k in arrows:k=arrows[(arrows.index(k)-self.face.rotation)%4]
+                    if k in ARROWS:k=ARROWS[(ARROWS.index(k)-self.face.quarters())%4]
                     if k in ('media-open','media-close') and self.view.findText('Media')>=0:
                         if e.type()==QEvent.KeyPress and not e.isAutoRepeat():
                             self.view.setCurrentText('Media' if k=='media-open' else 'Keypad')
@@ -711,18 +732,20 @@ class Studio(QMainWindow):
                     return True
         return super().eventFilter(o,e)
     def memory_dialog(self):
-        from studio.memory_dialog import MemoryDialog
+        from studio.memory_dialog import ResourcesDialog
         self.release()
-        dialog=MemoryDialog(self,self.phone)
-        if dialog.exec()==QDialog.Accepted:
-            if dialog.engine.value()!=dialog.initial[1]:
-                self.report('Memory saved. Close and reopen the emulator to apply engine RAM.')
-            elif dialog.storage_values()!=dialog.initial[2:]:
-                self.report('Storage saved. Start this phone again to use the selected volumes.')
-            elif dialog.board and dialog.board.value()!=dialog.initial[0]:
-                self.report('Phone RAM saved for the next start of this phone.')
+        if not self.resource_window:
+            self.resource_window=ResourcesDialog(self,self.phone)
+            self.resource_window.finished.connect(self.resources_closed)
+        dialog=self.resource_window
+        if dialog.isMinimized():dialog.showNormal()
+        else:dialog.show()
+        dialog.raise_()
+        dialog.activateWindow()
+    def resources_closed(self):
+        dialog=self.resource_window
+        self.resource_window=None
         dialog.deleteLater()
-        self.face.setFocus()
     def show_about(self):
         from studio.help_dialog import AboutDialog
         self.release()
@@ -764,6 +787,7 @@ class Studio(QMainWindow):
             other.state()
         elif self.used:poweroff()
         self.open_companions.discard(self)
+        if self.resource_window:self.resource_window.close()
         self.activity.close()
         e.accept()
 

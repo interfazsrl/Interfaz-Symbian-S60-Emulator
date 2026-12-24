@@ -133,6 +133,11 @@ sensor=None
 camera93=None
 hinge=None
 from studio_audio import PhoneSound
+import studio_graphics
+import studio_gravity
+resource_options=studio_graphics.settings(os.environ.pop('IFZ_RESOURCES','{}'))
+monitor=live_graphics=gravity=None
+n95_landscape=None
 sound=PhoneSound()
 
 def camera_request():
@@ -175,13 +180,18 @@ def publish_sensor(data):
 class Refresh(QtCore.QObject):
     # Input arrives on another thread. Only the Qt thread may retime a QTimer.
     wake=QtCore.pyqtSignal()
-    def __init__(self,timer,active_ms):
+    limit=QtCore.pyqtSignal(int)
+    def __init__(self,timer):
         super().__init__()
         self.timer=timer
-        self.active_ms=active_ms
         self.wake.connect(self.active)
+        self.limit.connect(self.set_limit)
         timer.setTimerType(QtCore.Qt.TimerType.PreciseTimer)
         timer.timeout.connect(self.check)
+        self.set_limit(0)
+    @QtCore.pyqtSlot(int)
+    def set_limit(self,fps):
+        self.active_ms,self.idle_ms=studio_graphics.intervals(model in old,fps)
         self.active()
     @QtCore.pyqtSlot()
     def active(self):
@@ -189,12 +199,18 @@ class Refresh(QtCore.QObject):
         if self.timer.interval()!=self.active_ms or not self.timer.isActive():
             self.timer.start(self.active_ms)
     def check(self):
-        if self.timer.interval()==self.active_ms and time.monotonic()>self.until:
-            self.timer.start(65 if model in old else 33)
+        if self.timer.interval()!=self.idle_ms and time.monotonic()>self.until:
+            self.timer.start(self.idle_ms)
 
 def frame(img):
-    global prev
+    global prev,n95_landscape
     if img.isNull() or done.is_set():return
+    if gravity and gravity.n95 and fb.regs and len(fb.regs)>4:
+        turned=(fb.regs[4]&3)==3
+        if turned!=n95_landscape:
+            n95_landscape=turned
+            gravity.landscape=turned
+            notify('n95-landscape',turned)
     img=img.convertToFormat(QtGui.QImage.Format.Format_RGB32)
     raw=memoryview(img.constBits().asarray(img.sizeInBytes()))
     stamp=(img.width(),img.height(),zlib.crc32(raw))
@@ -204,6 +220,18 @@ def frame(img):
     data=zlib.compress(raw,1)
     sys.stdout.buffer.write(struct.pack('!HHI',img.width(),img.height(),len(data))+data)
     sys.stdout.buffer.flush()
+def resource_command(op,value):
+    if op=='resources-config':
+        if not isinstance(value,dict):return
+        if 'fps' in value:refresh.limit.emit(studio_graphics.frame_limit(value['fps']))
+        if live_graphics:live_graphics.configure(value)
+        if gravity:gravity.configure(value)
+    if monitor:
+        try:monitor.handle(op,value)
+        except Exception as exc:
+            print('Resource command failed:',exc,file=log,flush=True)
+            notify('resource-message','Could not update phone resources.')
+
 def input_loop():
     next_ack=0
     if model not in old:
@@ -213,6 +241,15 @@ def input_loop():
         for line in sys.stdin:
             a=json.loads(line)
             if a[0]=='quit':break
+            if a[0]=='gravity-view' and len(a)==2:
+                if gravity:gravity.turn(a[1])
+                continue
+            if a[0]=='gravity-preview' and len(a)==2 and isinstance(a[1],dict):
+                if gravity:gravity.configure(a[1])
+                continue
+            if a[0] in ('resources-config','resources-watch','resources-processes','resources-kill') and len(a)==2:
+                resource_command(*a)
+                continue
             if a[0]=='bt-results' and controller and len(a)==4:
                 controller.loop.call_soon_threadsafe(controller.radio.windows_results,*a[1:])
                 continue
@@ -237,6 +274,7 @@ def input_loop():
                     with qmp_lock:qmp.cmd('input-send-event',events=[{'type':'key','data':{'down':down,'key':{'type':'qcode','data':code}}}])
                 elif hinge:hinge.key(code,down)
                 else:c.call({'op':'keyev','keys':[code],'down':down},4)
+                if gravity and not down:gravity.key_released(code)
             if a[0]=='ptr' and model not in old:
                 x,y,down=a[1:]
                 ev=digitiser.events(x,y,down,fb.regs)
@@ -246,12 +284,31 @@ started=False
 network=None
 online='--internet' in args[6:]
 controller=bt_device=None
-def bluetooth_notify(event,value):
-    print('STUDIO '+json.dumps([event,value]),file=sys.stderr,flush=True)
+def notify(event,value):
+    # Keep each asynchronous notification and its newline in a single write.
+    sys.stderr.write('STUDIO '+json.dumps([event,value])+'\n')
+    sys.stderr.flush()
+def start_monitor():
+    # Resource queries use a separate client and must never prevent startup.
+    try:
+        from studio_resources import ResourceMonitor
+        if model in old:
+            client=None
+            def status():return ns.call('phone-'+name,{'op':'status'},2)
+        else:
+            client=phone_client()
+            def status():return client.call({'op':'status'},2)
+        worker=ResourceMonitor(name,done,notify,status,client=client)
+        worker.start()
+        return worker
+    except Exception as exc:
+        print('Resource monitor unavailable:',exc,file=log,flush=True)
+        notify('resource-message','Could not start the resource monitor.')
+        return None
 try:
     if '--bluetooth' in args[6:]:
         from studio_bluetooth import create
-        controller=create(name,bluetooth_notify,log)
+        controller=create(name,notify,log)
     if model in old:
         from studio_card import card_options
         card=card_options(model,name,external)
@@ -327,7 +384,7 @@ try:
                 if 'error' not in result:frame(QtGui.QImage(ppm))
             except (OSError,ValueError):
                 done.set()
-        timer=QTimer();timer.timeout.connect(read);refresh=Refresh(timer,20)
+        timer=QTimer();timer.timeout.connect(read);refresh=Refresh(timer)
         def live():
             try:
                 status=ns.call('phone-'+name,{'op':'status'},2)
@@ -396,8 +453,7 @@ try:
             installer=threading.Thread(target=studio_live.service,args=(c,side,installs,done,log),
                 kwargs={'bluetooth_808': bluetooth_808, 'opener': opener},
                 daemon=True)
-        # Qembian documents a startup loop on the 808 with software composition.
-        graphics='host' if model.split('@')[0] in ('nokia-n95-8gb-rm320','nokia-808-rm807') else 'soft'
+        graphics=studio_graphics.renderer(model,resource_options.get('graphics'))
         if model.partition('@')[0]=='nokia-808-rm807':
             import mesa_runtime
             start_command=mesa_runtime.start_command(start_command)
@@ -421,7 +477,7 @@ try:
         if controller and model.partition('@')[0]!='nokia-808-rm807':
             bt_device=BluetoothTransport(ram,controller.packet)
             controller.receive=bt_device.receive
-        fb=ShmFb(c,ram);fb.frame.connect(frame);refresh=Refresh(fb.timer,16)
+        fb=ShmFb(c,ram);fb.frame.connect(frame);refresh=Refresh(fb.timer)
         if camera_type:
             try:camera93=camera_type(ram)
             except (OSError,ValueError,RuntimeError,AttributeError) as exc:
@@ -438,12 +494,27 @@ try:
         requests.timeout.connect(camera_request)
         requests.start(350)
     if installer:installer.start()
+    if model.partition('@')[0]==studio_graphics.PUREVIEW:
+        try:
+            live_graphics=studio_graphics.LiveGraphics(c,done,notify)
+            live_graphics.start()
+        except (OSError,RuntimeError) as exc:
+            live_graphics=None
+            print('Live graphics unavailable:',exc,file=log,flush=True)
+            notify('resource-message','Could not start live graphics controls.')
+    if model.partition('@')[0] in studio_gravity.MODELS:
+        gravity=studio_gravity.Gravity(c,model,done,notify)
+        gravity.start()
+    monitor=start_monitor()
+    resource_command('resources-config',resource_options)
     t=threading.Thread(target=input_loop,daemon=True);t.start()
     guard=QTimer();guard.timeout.connect(lambda: app.quit() if done.is_set() else None);guard.start(100)
     watch=QTimer();watch.timeout.connect(lambda: app.quit() if not live() else None);watch.start(3000)
     app.exec()
 finally:
     done.set()
+    if live_graphics:live_graphics.changed.set()
+    if gravity:gravity.changed.set()
     if scratch:scratch.cleanup()
     if sensor:sensor.cleanup()
     if camera93:camera93.cleanup()

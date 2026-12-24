@@ -75,10 +75,21 @@ TOPICS = (
         ('Or copy to the card', r'Stop the phone and choose Add package to copy SIS, SISX, JAR or JAD files to E:\Install. '
          'Start the phone and open the file in Symbian File manager. Java packages require Java support in the firmware.'),
     )),
-    ('Memory and files', 'Manage memory and files', (
-        ('Set RAM', 'Stop the phone and open Memory in the menu. Under RAM, choose Default or Custom where available. '
-         'Values are in MB. Phone RAM changes take effect at the next boot. Reopen the emulator to apply engine RAM changes.'),
-        ('Choose storage', 'In the Storage tab, select the internal and card capacities in MB and click Save. '
+    ('Resources', 'Control phone resources', (
+        ('Choose a profile', 'Open Resources. Original restores the default performance settings. Performance raises CPU priority '
+         'and reduces audio buffering. Adjust a setting for a Custom profile. Volume and drive sizes stay separate.'),
+        ('Control CPU use', 'A limit of 50% allows half of one engine core. Unlimited lets the phone use several cores. '
+         'Priority controls how phones share CPU time under load. These settings do not specify a clock speed in MHz.'),
+        ('Adjust display and audio', 'Set a display FPS limit or change the volume and audio buffer. Use Apply while running. '
+         'A renderer change takes effect on the next phone start.'),
+        ('Set gravity', 'Under Sensors, choose Follow phone, Manual or Off. Rotation is clockwise from portrait. '
+         'Changes preview live. Apply saves them. On the N95, set Display > Rotate screen to Automatic in Symbian. '
+         'For landscape with the media keys on the left, use 270° and 0° tilt.'),
+        ('Check usage', 'Overview shows the past minute. Network counts traffic on the virtual SIM. '
+         'On phones with a process agent, select a running app under Processes and choose End app to close it.'),
+        ('Set RAM', 'Under RAM, choose Default or Custom. Phone RAM changes take effect at the next boot. '
+         'Reopen the emulator to apply engine RAM changes.'),
+        ('Choose storage', 'In Storage, select the internal and card capacities in MB. '
          'Each capacity has its own files. Select an earlier capacity to return to its files.'),
         ('Browse the card', 'With the phone stopped, choose Memory card to browse drive E. Use New folder, Upload and Download, '
          'or drag files and folders between the window and File Explorer.'),
@@ -88,6 +99,7 @@ TOPICS = (
          'Use the menu below the phone to switch positions.'),
         ('Set the proportions', 'Change Width and Height to adjust the phone. Reset size restores both to 100% and keeps the key map.'),
         ('Map the screen and keys', 'Draw the screen first. Select each key and trace its outline. Only the editor displays these outlines.'),
+        ('Rotate a region', 'Select a key or the screen. Enter an angle or use the 90° buttons. Reset rotation affects only the selected region.'),
         ('Refine each outline', 'Use Adjust to drag a region or move any corner independently. Double-click an edge to add a point. '
          'Alt-click a point to remove it. Press Ctrl+Z to undo.'),
         ('Save the skin', 'Click Save to keep the skin on this PC. Choose Export to save the photo and the key map together in a file.'),

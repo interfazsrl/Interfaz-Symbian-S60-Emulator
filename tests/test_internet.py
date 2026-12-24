@@ -53,6 +53,59 @@ class ModemTests(TestCase):
         with self.assertRaises(ValueError):
             next(internet.packets(sock))
 
+    def test_fragmented_traffic_counts_link_bytes_and_expires_rates(self):
+        with patch.object(internet.threading, 'Thread'):
+            link = internet.Internet(Mock(), 42908, Mock())
+            other = internet.Internet(Mock(), 42909, Mock())
+        self.addCleanup(link.close)
+        self.addCleanup(other.close)
+        self.assertFalse(link.stats()['connected'])
+        link.ready.set()
+        frame = packet()
+        data = wire(frame)
+        channel = Mock()
+        receiver = internet._Receiver(channel, link.traffic)
+        with patch.object(internet.time, 'monotonic', return_value=30) as clock:
+            channel.recv.side_effect = [data[:4], data[4:], b'']
+            self.assertEqual(list(internet.packets(channel, traffic=link.traffic)), [data])
+            receiver.sendall(data[:2])
+            self.assertEqual(link.stats()['rx_bytes'], 0)
+            receiver.sendall(data[2:] + data)
+            self.assertEqual(b''.join(c.args[0] for c in channel.sendall.call_args_list), data*2)
+            self.assertEqual(link.stats(), dict(rx_bytes=2*len(frame), tx_bytes=len(frame),
+                             rx_bps=2*len(frame), tx_bps=len(frame), connected=True, connections=0))
+            self.assertEqual(other.stats()['tx_bytes'], 0)
+            clock.return_value += 1
+            self.assertEqual(link.stats()['rx_bps'], 0)
+            self.assertEqual(link.stats()['tx_bps'], 0)
+            self.assertEqual(link.stats()['rx_bytes'], 2*len(frame))
+        link.close()
+        self.assertFalse(link.stats()['connected'])
+
+    def test_tcp_activity_uses_both_directions_and_never_exposes_endpoints(self):
+        def tcp(incoming, flags):
+            local = socket.inet_aton('10.0.2.15')
+            remote = socket.inet_aton('93.184.216.34')
+            ip = bytes(12) + bytes.fromhex('0800 4500 0028 0000 0000 4006 0000')
+            pair = remote + local + struct.pack('!HH', 80, 55100) if incoming else (
+                local + remote + struct.pack('!HH', 55100, 80))
+            return ip + pair + bytes(8) + bytes((0x50, flags)) + bytes(6)
+
+        traffic = internet._Traffic()
+        with patch.object(internet.time, 'monotonic', return_value=20) as clock:
+            traffic.record(tcp(False, 2), False)
+            self.assertEqual(traffic.stats(True)['connections'], 0)
+            traffic.record(tcp(True, 0x12), True)
+            traffic.record(tcp(True, 0x12), True)
+            self.assertEqual(traffic.stats(True)['connections'], 1)
+            self.assertTrue(all(isinstance(n, int) for n in traffic.stats(True).values()))
+            traffic.record(tcp(False, 0x11), False)
+            self.assertEqual(traffic.stats(True)['connections'], 0)
+            traffic.record(tcp(True, 0x12), True)
+            self.assertEqual(traffic.stats(False)['connections'], 0)
+            clock.return_value += 301
+            self.assertEqual(traffic.stats(True)['connections'], 0)
+
     def test_network_event_requires_opt_in_and_only_creates_one_gateway(self):
         phone = next(p for p in PHONES if p.code == 'RM-320')
         ssh = Mock()

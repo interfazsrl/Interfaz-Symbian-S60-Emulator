@@ -13,6 +13,7 @@ from PySide6.QtWidgets import QApplication, QFileDialog, QMessageBox
 from app import Studio
 from studio.design import apply_style
 from studio.devices import PHONES
+from studio.skins import load_skin
 
 
 class TestSkinActions(TestCase):
@@ -62,6 +63,37 @@ class TestSkinActions(TestCase):
 
     def size_on_disk(self):
         return json.loads(self.ed.skinfile.read_text(encoding='utf-8'))['size']
+
+    def test_region_angles_survive_reload_and_export_only_on_the_selected_slide(self):
+        ed = self.ed
+        self.type_size(ed.angle_field, 180)
+        self.click(ed.save_button)
+        self.w.view.setCurrentText('Media')
+        self.assertEqual(self.w.face.angles, {})
+        self.w.view.setCurrentText('Keypad')
+        # A rotated generic skin is a custom skin even if every point is unchanged.
+        self.assertEqual(ed.angle_field.value(), 180)
+        ed.pick('f6')
+        self.assertEqual(ed.angle_field.value(), 0)
+        self.click(ed.turn_left)
+        self.assertEqual(self.w.face.angles, {'display': 180, 'f6': -90})
+        path = self.root / 'rotated.skin.json'
+        with patch.object(QFileDialog, 'getSaveFileName', return_value=(str(path), '')):
+            ed.export()
+        with patch.object(ed, 'confirm', return_value=True):
+            ed.reset()
+            self.assertEqual(self.w.face.angles, {})
+            with patch.object(QFileDialog, 'getOpenFileName', return_value=(str(path), '')):
+                ed.open_file()
+        self.assertEqual(self.w.face.angles, {'display': 180, 'f6': -90})
+        self.assertEqual(ed.angle_field.value(), 180)
+        self.assertEqual(len(load_skin(path, with_size=True)), 3)
+        saved = json.loads(path.read_text())
+        for invalid in ([], {'display': True}, {'display': 360}, {'missing': 90}):
+            with self.subTest(angles=invalid):
+                path.write_text(json.dumps({**saved, 'angles': invalid}))
+                with self.assertRaises(ValueError):
+                    load_skin(path)
 
     def test_pinned_actions_at_minimum_size(self):
         buttons = (self.ed.save_button, self.ed.reset_button, self.ed.done_button,

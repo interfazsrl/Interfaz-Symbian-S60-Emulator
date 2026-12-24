@@ -15,6 +15,7 @@ from studio.devices import Phone, PHONES
 
 class FakeRunner(QObject):
     activity = Signal(str,str)
+    n95_landscape = Signal(bool)
     bt_state = Signal(int)
     bt_file = Signal(str,bytes)
     bt_message = Signal(str)
@@ -36,6 +37,7 @@ class FakeRunner(QObject):
         self.pairs = pairs
         self.stopping = False
         self.install = Mock(return_value=True)
+        self.set_pose = Mock()
         self.send = Mock()
 
     def start(self):
@@ -70,6 +72,61 @@ class TestInstallUI(TestCase):
         session.frame.emit(self.frame)
         session.install_ready.emit(True)
         return session
+
+    def test_n95_pose_and_native_panel_are_independent(self):
+        w = self.w
+        w.list.setCurrentRow(next(i for i, phone in enumerate(PHONES) if phone.code == 'RM-320'))
+        session = self.ready()
+        session.set_pose.assert_called_with(0)
+        w.rotate_left.trigger()
+        session.set_pose.assert_called_with(270)
+        self.assertEqual(w.face.quarters(lcd=True), 3)
+        session.n95_landscape.emit(True)
+        self.assertEqual(w.face.quarters(lcd=True), 1)
+        self.assertEqual(w.face.quarters(), 3)
+        w.reset_rotation.trigger()
+        session.set_pose.assert_called_with(0)
+        w.view.setCurrentText('Media')
+        session.set_pose.assert_called_with(270)
+        self.assertEqual(w.face.quarters(lcd=True), 1)
+        with patch.object(w, 'key') as route:
+            QTest.keyClick(w.face, Qt.Key_Up)
+            route.assert_called_with('right', False)
+            w.rotate_right.trigger()
+            session.set_pose.assert_called_with(0)
+            session.n95_landscape.emit(False)
+            self.assertEqual(w.face.quarters(), 0)
+            self.assertEqual(w.face.quarters(lcd=True), 0)
+            QTest.keyClick(w.face, Qt.Key_Up)
+            route.assert_called_with('up', False)
+        session.finished.emit()
+        self.assertIsNone(w.face.n95_landscape)
+
+    def test_n95_arrows_track_native_landscape_in_both_directions(self):
+        w = self.w
+        w.list.setCurrentRow(next(i for i, phone in enumerate(PHONES) if phone.code == 'RM-159'))
+        session = self.ready()
+        w.view.setCurrentText('Closed')
+        session.n95_landscape.emit(False)
+        w.rotate_right.trigger()
+        QTest.keyPress(w.face, Qt.Key_Up)
+        session.send.assert_called_with('key', 'left', True)
+        session.n95_landscape.emit(True)
+        session.send.assert_called_with('key', 'left', False)
+        QTest.keyRelease(w.face, Qt.Key_Up)
+        self.assertFalse(w.face.down)
+        for side, top in (('right', 'left'), ('left', 'right')):
+            with self.subTest(side=side):
+                for key, code in ((Qt.Key_Up, 'right'), (Qt.Key_Right, 'down'),
+                                  (Qt.Key_Down, 'left'), (Qt.Key_Left, 'up')):
+                    QTest.keyClick(w.face, key)
+                    session.send.assert_called_with('key', code, False)
+                w.face.key.emit(top, True)
+                session.send.assert_called_with('key', 'right', True)
+                w.face.key.emit(top, False)
+                session.send.assert_called_with('key', 'right', False)
+                w.rotate_left.trigger()
+                w.rotate_left.trigger()
 
     def test_internet_is_opt_in_and_only_changes_on_a_stopped_phone(self):
         w = self.w

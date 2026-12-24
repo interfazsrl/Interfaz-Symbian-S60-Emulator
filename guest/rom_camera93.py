@@ -12,7 +12,8 @@ _CLIENT = 'CAEENGINE.DLL'
 _ECAM_UID = 0x101FB4C3
 _ROFS = frozenset(('nokia-n93-rm55', 'nokia-e71-rm346', 'nokia-n73-rm132'))
 _MODERN = frozenset(('nokia-5800-rm356', 'nokia-808-rm807', 'nokia-e72-rm530'))
-_XIP = _MODERN | {'nokia-n95-8gb-rm320', 'nokia-n95-rm159', 'nokia-3250-rm38'}
+_N95 = frozenset(('nokia-n95-8gb-rm320', 'nokia-n95-rm159'))
+_XIP = _MODERN | _N95 | {'nokia-3250-rm38'}
 CAMERA_BOARDS = _ROFS | _XIP
 
 
@@ -161,7 +162,7 @@ def _overlay(flash, provider, mojave=False, video=False):
     return head, data
 
 
-def _xip(kernel, provider, modern=False):
+def _xip(kernel, provider, modern=False, n95=False):
     """Link the adapter alongside an execute-in-place camera engine.
 
     Qembian maps the composition as one page-aligned ROM. A camera provider
@@ -233,9 +234,23 @@ def _xip(kernel, provider, modern=False):
             raise ValueError('Unknown camera import layout.')
         struct.pack_into('<I', result, pos+4, entry_point(index))
 
+    # The N95 mode handler runs inside SysAp. The stock RR server needs
+    # physical hardware and panics on enumeration when auto-rotate is on.
+    # Keep these bindings local to the two known clients of the virtual sensor.
+    sensor = modules.get('rrsensorapi.dll', {})
+    mode = modules.get('devicemodehandlerplugin.dll', {})
+    if n95 and mode.get('uid3') == 0x10207133 and sensor.get('uid3') == 0x10273022:
+        bind(mode, sensor, 1, 10)
+        bind(mode, sensor, 2, 11)
+        # This plugin consumes three signed bytes on key zero. Use the
+        # virtual publisher's own category, leaving Nokia's namespace alone.
+        first = mode['code'] - rom.base
+        end = first + mode['codesize']
+        category = struct.pack('<I', 0x20000581)
+        if kernel.count(category, first, end) == 1:
+            struct.pack_into('<I', result, kernel.index(category, first, end), 0xe0a70224)
     mojave = modules.get('cammojave.exe')
     if mojave:
-        sensor = modules.get('rrsensorapi.dll', {})
         if mojave['uid3'] != 0x101ffa86 or sensor.get('uid3') != 0x10273022:
             raise ValueError('Unsupported CamMojave sensor interface.')
         for ordinal in range(1, 5):
@@ -291,7 +306,7 @@ def camera_rom(name, model, dll='build/studio-camera93/ecam.dll', base_rom=None)
     if board in _XIP:
         import romimg
         try:
-            kernel = _xip(kernel, provider, board in _MODERN)
+            kernel = _xip(kernel, provider, board in _MODERN, n95=board in _N95)
         except (romimg.RomError, SystemExit) as exc:
             raise ValueError('Unsupported native camera image.') from exc
         head, partition = b'', flash

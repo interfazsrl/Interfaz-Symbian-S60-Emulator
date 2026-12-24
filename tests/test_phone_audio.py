@@ -149,10 +149,62 @@ class PhonePlayback(TestCase):
         self.addCleanup(self.audio.close)
         self.sink = Mock()
         self.sink.state.return_value = State.ActiveState
+        self.sink.bufferSize.return_value = audio.BUFFER
         self.sink.bytesFree.return_value = 7
         self.output = self.sink.start.return_value
         self.output.write.side_effect = len
         self.open = self.enterContext(patch('studio.audio._sink', return_value=self.sink))
+
+    def test_change_phone_volume_and_mute_without_replaying_muted_audio(self):
+        self.audio.configure(35, 100)
+        self.assertEqual(self.audio.stats(), dict(volume=35, buffer_ms=100, queued_ms=0, active=False))
+        self.open.assert_not_called()
+        self.audio.submit(FRAME*2)
+        self.app.processEvents()
+        self.sink.setBufferSize.assert_called_once_with(audio.BUFFER)
+        self.sink.setVolume.assert_called_once_with(.35)
+        self.audio.configure(72, 100)
+        self.sink.setVolume.assert_called_with(.72)
+        self.sink.reset.assert_not_called()
+        self.audio.configure(0, 100)
+        self.audio.submit(FRAME * 100)
+        self.app.processEvents()
+        self.assertEqual(self.audio.stats()['queued_ms'], 0)
+        self.assertFalse(self.audio.stats()['active'])
+        self.sink.reset.assert_called_once()
+        self.audio.configure(60, 100)
+        self.app.processEvents()
+        self.open.assert_called_once()
+        self.audio.submit(FRAME)
+        self.app.processEvents()
+        self.assertEqual(self.open.call_count, 2)
+        self.sink.setVolume.assert_called_with(.60)
+        self.output.write.assert_called_with(FRAME)
+
+    def test_buffer_resize_restarts_sink_and_bounds_the_pending_queue(self):
+        self.sink.bytesFree.return_value = 0
+        self.audio.submit(FRAME * 4410)
+        self.app.processEvents()
+        self.assertEqual(self.audio.stats()['queued_ms'], 200)
+        self.sink.bufferSize.return_value = 1764 * 4
+        self.audio.configure(90, 40)
+        self.sink.reset.assert_called_once()
+        self.sink.setBufferSize.assert_called_with(1764 * 4)
+        self.assertEqual(self.audio.stats(), dict(volume=90, buffer_ms=40, queued_ms=120, active=True))
+        self.assertEqual(len(self.audio.pending), 2 * 1764 * 4)
+        self.audio.submit(FRAME*5000)
+        self.assertEqual(len(self.audio.pending), 2 * 1764 * 4)
+
+    def test_mute_during_queued_wake_and_reject_invalid_settings(self):
+        self.audio.submit(FRAME)
+        self.audio.configure(0, 100)
+        self.audio.configure(35, 55)
+        self.app.processEvents()
+        self.open.assert_not_called()
+        for pair in ((101, 100), (-1, 100), (1, 501), (0, 19), (True, 150), (80, 40.1)):
+            with self.assertRaises(ValueError):
+                self.audio.configure(*pair)
+        self.assertEqual(self.audio.stats(), dict(volume=35, buffer_ms=55, queued_ms=0, active=False))
 
     def test_worker_buffer_is_bounded_even_when_blocked(self):
         def receive():

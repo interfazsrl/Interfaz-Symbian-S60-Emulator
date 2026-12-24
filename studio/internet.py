@@ -1,4 +1,5 @@
 """Provide a phone-only user network while the build appliance remains offline."""
+from collections import deque
 from contextlib import contextmanager
 from ipaddress import IPv4Address
 import logging
@@ -6,6 +7,7 @@ import socket
 import struct
 import subprocess as sp
 import threading
+import time
 
 import machine
 
@@ -58,22 +60,92 @@ def gateway():
             proc.wait(timeout=5)
 
 
-def packets(stream, wap=None):
+def _frames(data, limit=2048):
+    """Consume complete Ethernet frames from a possibly fragmented QEMU stream."""
+    while len(data) >= 4:
+        n, = struct.unpack_from('!I',data)
+        if not 14 <= n <= limit:
+            raise ValueError('Unexpected packet size.')
+        if len(data) < n+4:
+            break
+        frame = bytes(data[4:4+n])
+        del data[:4+n]
+        yield frame
+
+
+def packets(stream, wap=None, traffic=None):
     data = bytearray()
     while chunk := stream.recv(65536):
         data.extend(chunk)
-        while len(data) >= 4:
-            n, = struct.unpack_from('!I',data)
-            if not 14 <= n <= 2048:
-                raise ValueError('Unexpected packet size.')
-            if len(data) < n+4:
-                break
-            frame = bytes(data[4:4+n])
-            del data[:4+n]
+        for frame in _frames(data):
+            if traffic:
+                traffic.record(frame, incoming=False)
             if allowed(frame):
-                yield struct.pack('!I',n)+frame
+                yield struct.pack('!I',len(frame))+frame
             elif wap:
                 wap.offer(frame)
+
+
+class _Traffic:
+    """Session counters at the virtual SIM, excluding QEMU framing and SSH."""
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.rx = self.tx = 0
+        self.recent = deque(maxlen=10)
+        self.flows = {}
+
+    def record(self, frame, incoming):
+        with self.lock:
+            now = time.monotonic()
+            tick = int(now * 10)
+            if not self.recent or self.recent[-1][0] != tick:
+                self.recent.append([tick, 0, 0])
+            if incoming:
+                self.rx += len(frame)
+                self.recent[-1][1] += len(frame)
+            else:
+                self.tx += len(frame)
+                self.recent[-1][2] += len(frame)
+            # Track TCP handshakes and closes without storing endpoint details.
+            if (len(frame) < 54 or frame[12:15] != b'\x08\x00E' or frame[23] != 6
+                    or int.from_bytes(frame[20:22], 'big') & 0x1fff):
+                return
+            remote = frame[26:30] + frame[34:36] if incoming else frame[30:34] + frame[36:38]
+            local = frame[36:38] if incoming else frame[34:36]
+            key = hash(remote + local)
+            flags = frame[47]
+            if flags & 0x05:  # FIN or RST
+                self.flows.pop(key, None)
+            elif key in self.flows or incoming and flags & 0x12 == 0x12:  # SYN + ACK
+                if key not in self.flows and len(self.flows) >= 512:
+                    self.flows.pop(min(self.flows, key=self.flows.get))
+                self.flows[key] = now
+
+    def stats(self, connected):
+        with self.lock:
+            now = time.monotonic()
+            tick = int(now * 10)
+            while self.recent and tick - self.recent[0][0] >= 10:
+                self.recent.popleft()
+            return dict(rx_bytes=self.rx, tx_bytes=self.tx, connected=connected,
+                        rx_bps=sum(r for _, r, _ in self.recent) if connected else 0,
+                        tx_bps=sum(t for _, _, t in self.recent) if connected else 0,
+                        connections=sum(now - t < 300 for t in self.flows.values()) if connected else 0)
+
+
+class _Receiver:
+    """Count complete frames sent to the phone, including local WAP replies."""
+    def __init__(self, channel, traffic):
+        self.channel = channel
+        self.traffic = traffic
+        self.pending = bytearray()
+
+    def sendall(self, data):
+        self.channel.sendall(data)
+        self.pending.extend(data)
+        # The host may coalesce incoming packets beyond the phone's MTU.
+        for frame in _frames(self.pending, limit=65535+14):
+            self.traffic.record(frame, incoming=True)
 
 
 class Internet:
@@ -82,6 +154,8 @@ class Internet:
         if type(link) is not int or not 32768 <= link <= 65535:
             raise ValueError('Invalid modem channel.')
         self.done = threading.Event()
+        self.ready = threading.Event()
+        self.traffic = _Traffic()
         self.wap = None
         if wap:
             from .wap import Wap
@@ -89,19 +163,24 @@ class Internet:
         self.thread = threading.Thread(target=self._run, args=(ssh,link,message), daemon=True)
         self.thread.start()
 
+    def stats(self):
+        return self.traffic.stats(self.ready.is_set() and not self.done.is_set())
+
     def _run(self,ssh,link,message):
         try:
             with gateway() as network, ssh.get_transport().open_channel(
                     'direct-tcpip', ('127.0.0.1',link), ('127.0.0.1',0),timeout=6) as channel:
                 def transmit():
                     try:
-                        for frame in packets(channel,self.wap):
+                        for frame in packets(channel,self.wap,self.traffic):
                             network.sendall(frame)
                     except (OSError, EOFError, ValueError):
                         logging.debug('Phone link closed.', exc_info=True)
                     finally:
                         channel.close()
 
+                receiver = _Receiver(channel, self.traffic)
+                self.ready.set()
                 sender = threading.Thread(target=transmit,daemon=True)
                 sender.start()
                 network.settimeout(.25)
@@ -109,15 +188,15 @@ class Internet:
                     message('Virtual SIM ready. In Services, use a GPRS access point with gateway 10.0.2.2.')
                 seen = bool(self.wap)
                 while not self.done.is_set() and not channel.closed:
-                    if self.wap:
-                        self.wap.flush(channel)
+                    if self.wap and not receiver.pending:
+                        self.wap.flush(receiver)
                     try:
                         packet = network.recv(65536)
                     except socket.timeout:
                         continue
                     if not packet:
                         break
-                    channel.sendall(packet)
+                    receiver.sendall(packet)
                     if not seen:
                         message('Virtual SIM connected. Choose Interfaz Internet in the phone.')
                         seen = True

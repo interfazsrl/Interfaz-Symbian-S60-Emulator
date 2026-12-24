@@ -1,4 +1,4 @@
-"""Play the phone's PCM on the Windows default output without capturing input."""
+"""Play the phone's PCM on the host's default output without capturing input."""
 import logging
 import os
 import threading
@@ -8,7 +8,8 @@ from PySide6.QtCore import QObject, QTimer, Qt, Signal, Slot
 
 RATE = 44100
 FRAME = 4
-BUFFER = RATE * FRAME // 10
+DEFAULT_BUFFER_MS = 100
+BUFFER = RATE * DEFAULT_BUFFER_MS // 1000 * FRAME
 LIMIT = 2 * BUFFER
 
 
@@ -23,9 +24,7 @@ def _sink(parent):
     fmt.setChannelCount(2)
     if device.isNull() or not device.isFormatSupported(fmt):
         raise RuntimeError('No compatible audio output. Check the host playback device.')
-    sink = QAudioSink(device, fmt, parent)
-    sink.setBufferSize(BUFFER)
-    return sink
+    return QAudioSink(device, fmt, parent)
 
 
 class PhoneAudio(QObject):
@@ -41,6 +40,9 @@ class PhoneAudio(QObject):
         self.runner = runner
         self.lock = threading.Lock()
         self.pending = bytearray()
+        self.volume = 100
+        self.buffer_ms = DEFAULT_BUFFER_MS
+        self.buffer_bytes = BUFFER
         self.awake = False
         self.closed = False
         self.sink = None
@@ -53,15 +55,53 @@ class PhoneAudio(QObject):
         self.wake.connect(self._pump, Qt.QueuedConnection)
         runner.finished.connect(self.close)
 
+    def configure(self, volume, buffer_ms):
+        """Adjust only this phone's playback, on the GUI thread."""
+        if type(volume) is not int or not 0 <= volume <= 100:
+            raise ValueError('Choose a volume from 0 to 100%.')
+        if type(buffer_ms) is not int or not 20 <= buffer_ms <= 500:
+            raise ValueError('Choose an audio buffer from 20 to 500 ms.')
+        with self.lock:
+            if self.closed:
+                return
+            resize = self.buffer_ms != buffer_ms
+            self.volume = volume
+            self.buffer_ms = buffer_ms
+            self.buffer_bytes = RATE * buffer_ms // 1000 * FRAME
+            if not volume:
+                self.pending.clear()
+            elif resize:
+                del self.pending[:-2*self.buffer_bytes]
+            if not volume or resize:
+                self.awake = bool(self.pending)
+        if not volume or resize:
+            # Qt accepts a new buffer size only before start(). The next
+            # packet opens the replacement sink if playback is currently idle.
+            self._release()
+            if volume and self.awake:
+                self._pump()
+        elif self.sink is not None:
+            self.sink.setVolume(volume / 100)
+
+    def stats(self):
+        """Estimate queue duration on the GUI thread, including the host sink."""
+        with self.lock:
+            queued = len(self.pending)
+        if self.sink is not None:
+            queued += max(0, self.sink.bufferSize() - self.sink.bytesFree())
+        return dict(volume=self.volume, buffer_ms=self.buffer_ms,
+                    queued_ms=round(1000 * queued / (RATE * FRAME)), active=self.sink is not None)
+
     def submit(self, pcm):
         if not pcm or len(pcm) % FRAME or len(pcm) > 32768:
             raise ValueError('Invalid stereo PCM.')
         with self.lock:
-            if self.closed or time.monotonic() < self.retry:
+            if self.closed or not self.volume or time.monotonic() < self.retry:
                 return
             self.pending.extend(pcm)
-            if len(self.pending) > LIMIT:
-                del self.pending[:-LIMIT]
+            limit = 2 * self.buffer_bytes
+            if len(self.pending) > limit:
+                del self.pending[:-limit]
             if self.awake:
                 return
             self.awake = True
@@ -69,11 +109,13 @@ class PhoneAudio(QObject):
 
     @Slot()
     def _pump(self):
-        if self.closed:
+        if self.closed or not self.awake:
             return
         try:
             if self.sink is None:
                 self.sink = _sink(self)
+                self.sink.setBufferSize(self.buffer_bytes)
+                self.sink.setVolume(self.volume / 100)
                 self.output = self.sink.start()
                 if self.output is None:
                     raise RuntimeError('Could not open the host audio output.')

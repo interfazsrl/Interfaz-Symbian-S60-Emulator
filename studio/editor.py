@@ -6,18 +6,26 @@ from .skins import *
 from .keymap import GROUPS, supported
 from .library import PHOTOS, VIEWS, Library, default_photo, regions, read_photo, main_view
 
-class SizeField(QSpinBox):
-    def __init__(self,name):
+class SkinField(QSpinBox):
+    def __init__(self,name,minimum=MIN_SIZE,maximum=MAX_SIZE,suffix='%'):
         super().__init__()
         self.setAccessibleName('Skin '+name.lower())
-        self.setRange(MIN_SIZE,MAX_SIZE);self.setSuffix('%')
-        self.setValue(100);self.setKeyboardTracking(False)
+        self.setRange(minimum,maximum);self.setSuffix(suffix)
+        self.setKeyboardTracking(False)
         self.setButtonSymbols(QSpinBox.NoButtons);self.setAlignment(Qt.AlignCenter)
         self.setFocusPolicy(Qt.StrongFocus)
-        self.setToolTip(name+' of the upright skin. Large skins scale down to fit the preview.')
     def wheelEvent(self,event):
         if self.hasFocus():super().wheelEvent(event)
         else:event.ignore()
+
+def stepper(field):
+    box=panel('dimension')
+    adjust=QHBoxLayout(box);adjust.setContentsMargins(2,2,2,2);adjust.setSpacing(0)
+    less=button('−',field.stepDown);more=button('+',field.stepUp)
+    less.setAccessibleName('Decrease '+field.accessibleName().lower())
+    more.setAccessibleName('Increase '+field.accessibleName().lower())
+    adjust.addWidget(less);adjust.addWidget(field,1);adjust.addWidget(more)
+    return box
 
 class Editor(QFrame):
     viewRequested=Signal(str)
@@ -42,15 +50,12 @@ class Editor(QFrame):
         sizes.addWidget(label('SKIN SIZE','kicker'),0,0)
         self.reset_size=button('Reset size',self.reset_dimensions,'sizeReset')
         sizes.addWidget(self.reset_size,0,1,Qt.AlignRight)
-        self.width_field=SizeField('Width');self.height_field=SizeField('Height')
+        self.width_field=SkinField('Width');self.height_field=SkinField('Height')
         for col,(text,field) in enumerate((('Width',self.width_field),('Height',self.height_field))):
             title=label(text);title.setBuddy(field)
-            box=panel('dimension')
-            adjust=QHBoxLayout(box);adjust.setContentsMargins(2,2,2,2);adjust.setSpacing(0)
-            less=button('−',field.stepDown);more=button('+',field.stepUp)
-            less.setAccessibleName('Decrease '+text.lower());more.setAccessibleName('Increase '+text.lower())
-            adjust.addWidget(less);adjust.addWidget(field,1);adjust.addWidget(more)
-            sizes.addWidget(title,1,col);sizes.addWidget(box,2,col)
+            field.setValue(100)
+            field.setToolTip(text+' of the upright skin. Large skins scale down to fit the preview.')
+            sizes.addWidget(title,1,col);sizes.addWidget(stepper(field),2,col)
             sizes.setColumnStretch(col,1)
             field.valueChanged.connect(self.resize_skin)
         v.addLayout(sizes)
@@ -66,15 +71,31 @@ class Editor(QFrame):
         self.route=label('')
         self.route.setWordWrap(True)
         v.addWidget(self.route)
+        self.angle_field=SkinField('Region rotation',-359,359,'°')
+        self.angle_field.valueChanged.connect(face.set_angle)
+        row=QHBoxLayout();v.addLayout(row)
+        title=label('Rotation');title.setBuddy(self.angle_field)
+        self.reset_angle=button('Reset rotation',lambda:self.angle_field.setValue(0),'sizeReset')
+        row.addWidget(title);row.addStretch();row.addWidget(self.reset_angle)
+        self.angle_controls=panel('regionRotation')
+        row=QHBoxLayout(self.angle_controls);row.setContentsMargins(0,0,0,0);row.setSpacing(6)
+        self.turn_left=button('−90°',lambda:self.turn_region(-90))
+        self.turn_right=button('+90°',lambda:self.turn_region(90))
+        row.addWidget(self.turn_left);row.addWidget(stepper(self.angle_field),1);row.addWidget(self.turn_right)
+        v.addWidget(self.angle_controls)
         row=QHBoxLayout();v.addLayout(row)
         row.addWidget(button('Next unmapped',self.next_zone,'subtle'));row.addStretch()
         self.total=label('');row.addWidget(self.total)
         v.addWidget(label('TOOL','kicker'))
         self.shapes={};grid=QGridLayout();v.addLayout(grid);grid.setSpacing(6)
-        for i,(name,text) in enumerate([('rect','Rectangle'),('ellipse','Ellipse'),('poly','Polygon'),('move','Adjust')]):
+        tools=[('rect','Rectangle','Drag between opposite corners.'),
+               ('ellipse','Ellipse','Drag a box around the key.'),
+               ('poly','Polygon','Click each corner. Double-click to finish. Esc cancels.'),
+               ('move','Adjust','Drag a region or one of its points.')]
+        for i,(name,text,hint) in enumerate(tools):
             b=button(text,lambda _,k=name:self.tool(k));b.setCheckable(True)
+            b.setToolTip(hint)
             grid.addWidget(b,i//2,i%2);self.shapes[name]=b
-        self.tip=label('');self.tip.setWordWrap(True);self.tip.setMinimumHeight(57);v.addWidget(self.tip)
         row=QHBoxLayout();v.addLayout(row)
         row.addWidget(button('Undo',face.undo));row.addWidget(button('Delete region',face.remove_zone))
         v.addStretch(1)
@@ -113,11 +134,6 @@ class Editor(QFrame):
         for k,b in self.shapes.items():
             b.setChecked(k==kind)
             b.setEnabled(self.face.target!='display' or k in ('move','rect'))
-        self.tip.setText({'move':('Drag the screen or resize it by a corner.' if self.face.target=='display' else
-            'Drag a point or the whole key. Double-click an edge to add a point. Alt-click a point to remove it.'),
-            'rect':'Drag between opposite corners. For the screen, outline only the visible display.',
-            'ellipse':'Drag a box around the key. The ellipse fits inside the box.',
-            'poly':'Click each corner. Double-click or press Enter to finish. Press Esc to cancel.'}[kind])
         self.face.setFocus()
     def rebuild(self):
         group=self.group.currentText()
@@ -136,11 +152,24 @@ class Editor(QFrame):
         key=self.target.currentData()
         if not key:return
         self.face.set_target(key)
+        self.refresh_angle()
         self.tool(self.face.shape)
         routed=supported(self.model,key)
         self.route.setText('' if routed else 'Skin mapping only. This key has no input route.')
         self.route.setVisible(not routed)
+    def turn_region(self,step):
+        self.angle_field.interpretText()
+        angle=self.angle_field.value()+step
+        if abs(angle)>=360:angle-=360 if angle>0 else -360
+        self.angle_field.setValue(angle)
+    def refresh_angle(self):
+        key=self.face.target
+        angle=self.face.angles.get(key,0)
+        with QSignalBlocker(self.angle_field):self.angle_field.setValue(angle)
+        self.angle_controls.setEnabled(key in self.face.zones)
+        self.reset_angle.setEnabled(bool(angle))
     def refresh(self):
+        self.refresh_angle()
         with QSignalBlocker(self.width_field),QSignalBlocker(self.height_field):
             self.width_field.setValue(self.face.skin_size[0])
             self.height_field.setValue(self.face.skin_size[1])
@@ -169,12 +198,12 @@ class Editor(QFrame):
         self.face.set_skin_size(self.width_field.value(),self.height_field.value())
     def reset_dimensions(self):
         self.face.set_skin_size(*DEFAULT_SIZE);self.face.fit();self.face.setFocus()
-    def load(self,img,zones,size=DEFAULT_SIZE,*,photo=True):
+    def load(self,img,zones,size=DEFAULT_SIZE,angles=None,*,photo=True):
         self.has_photo=photo
         if self.model.board_code=='RM-55':
             from .fold import restore_flip_keys
             zones=restore_flip_keys(self.view,img,zones)
-        self.face.load(img,zones,size);self.encoded=None
+        self.face.load(img,zones,size,angles);self.encoded=None
         self.face.set_target('display')
         self.group.blockSignals(True);self.group.setCurrentIndex(0);self.group.blockSignals(False)
         self.rebuild();self.tool('move' if zones else 'rect')
@@ -204,7 +233,9 @@ class Editor(QFrame):
     def warn(self,e):QMessageBox.warning(self,'Skin',str(e))
     def write(self,path):
         if not self.encoded:self.encoded=encode(self.face.image)
-        save_json(path,dict(schema=1,model=self.model.code,image=self.encoded,zones=self.face.zones,size=self.face.skin_size))
+        data=dict(schema=1,model=self.model.code,image=self.encoded,zones=self.face.zones,size=self.face.skin_size)
+        if self.face.angles:data['angles']=self.face.angles
+        save_json(path,data)
     def save(self):
         self.refresh()
         try:
@@ -219,7 +250,7 @@ class Editor(QFrame):
                 self.report('Add at least three points or press Esc to cancel the polygon.')
                 return
             self.face.finish_polygon()
-        for field in (self.width_field,self.height_field):field.interpretText()
+        for field in (self.width_field,self.height_field,self.angle_field):field.interpretText()
         if self.save():
             self.report('Skin saved for '+self.model.display_name+' ('+self.view+').')
             self.face.setFocus()
@@ -258,8 +289,8 @@ class Editor(QFrame):
         path,_=QFileDialog.getOpenFileName(self,'Skin','','Phone skin (*.json)')
         if path:
             try:
-                pair=load_skin(path,with_size=True)
-                if self.confirm():self.load(*pair);self.save()
+                skin=load_skin(path,with_size=True,with_angles=True)
+                if self.confirm():self.load(*skin);self.save()
             except Exception as e:self.warn(e)
     def reset(self):
         if not self.confirm():return
