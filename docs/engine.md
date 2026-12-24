@@ -17,15 +17,11 @@ Check the host date and time, then run **Setup Engine.cmd** again. If the first 
 
 You can also download [QEMU 11.2.0](https://qemu.weilnetz.de/w64/2026/qemu-w64-setup-20261218.exe) on another computer. Save it as `.local/engine-inputs/qemu-w64-setup-20261218.exe` in the emulator folder and run setup again.
 
-## Optional S60 SDK
+## Graphics and phone tools
 
-Startup, virtual SIM setup and live package installation use the tools included in the engine. For N95 8GB animated icons, you can add your own S60 3rd Edition FP1 SDK. Close the emulator and run this command in PowerShell from the application folder. Replace the example path with the SDK's `Epoc32` folder.
+Setup installs the Symbian development files and builds the phone tools automatically. On the N95 8GB, the first start builds the OpenGL ES renderer for your firmware. The same renderer handles games and animated icons with the virtual SIM on or off.
 
-```powershell
-& ".\Setup Engine.cmd" --sdk ".\S60_3rd_FP1\Epoc32"
-```
-
-The installer copies the headers and ARM import libraries into the offline engine and checks them by building the device helper. It leaves an existing SDK intact.
+When updating, keep your existing `.local` folder. The emulator builds any missing helpers from the installed engine. You do not need a separate Nokia SDK.
 
 ## Internet in Symbian
 

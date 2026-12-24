@@ -138,7 +138,30 @@ def main():
                 "assert w.windowTitle().endswith('v'+app.__version__);"
                 "w.view.setCurrentText('Media');"
                 "assert {'next','play','stop','prev'} <= w.face.zones.keys();"
-                "w.close();print('Clean launch verified')")
+                "w.close();print('Clean launch verified')\n")
+        # Exercise the actual upload lists against the packaged files. A clean
+        # launch alone cannot detect missing phone or setup helpers.
+        test += """
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import MagicMock
+from studio.runner import Runner
+
+ssh = MagicMock()
+sftp = ssh.open_sftp.return_value.__enter__.return_value
+def read_helper(source, remote):
+    if not Path(source).stat().st_size:
+        raise ValueError(f'Empty engine helper {source}')
+sftp.put.side_effect = read_helper
+for filename in setup_engine.SCRIPTS:
+    setup_engine.send_script(sftp, filename)
+for phone in app.PHONES:
+    for action in ('build', 'run'):
+        task = SimpleNamespace(model=phone, action=action, pairs=[], variant=True,
+                               online=True, bluetooth=True)
+        Runner.upload(task, ssh)
+print('Setup and phone helpers verified for', len(app.PHONES), 'profiles')
+"""
         subprocess.run([folder / "runtime/python.exe", "-B", "-X", "utf8", "-c", test],
                        cwd=folder, env=env, check=True, timeout=90)
         with ZipFile(artifact, "w", ZIP_DEFLATED, compresslevel=6) as archive:

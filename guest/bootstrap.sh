@@ -124,4 +124,9 @@ for file in _template_ekern.exe efile.exe euser_v5.dll efsrv.dll; do
 done
 test -x build/tools/elf2e32/elf2e32_next
 python3 -c 'from PyQt6 import QtCore, QtGui'
+echo 'Installing Symbian graphics and phone tools...'
+python3 "$HOME/build_icons.py" --prepare
+bash "$HOME/build.sh" agent
+bash "$HOME/build.sh" opener
+cat "$HOME/open_package.cpp" "$HOME/build.sh" | sha256sum | cut -d' ' -f1 | tr -d '\n' > build/n95apps/ifzopen.version
 echo 'Qembian is ready for firmware import.'

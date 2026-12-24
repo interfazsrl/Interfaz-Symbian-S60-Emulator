@@ -1,4 +1,5 @@
 """N95 graphics compatibility builds use generated sources and an instance cache."""
+import os
 from pathlib import Path
 import sys
 from tempfile import TemporaryDirectory
@@ -47,6 +48,87 @@ class IconBuildTests(unittest.TestCase):
             self.assertIsNone(icons.icon_rom('example', model, run))
         self.instance.read.assert_not_called()
         run.assert_not_called()
+
+    def install_pdk(self):
+        sdk = self.home / 'build/epocroot/epoc32'
+        archive = self.home / 'cache/pdk4.0a/binaries_armv5_lib.7z.zip'
+        for path in (sdk / 'include/variant/Symbian_OS.hrh', archive):
+            path.parent.mkdir(parents=True)
+            path.write_bytes(b'local engine')
+        return sdk
+
+    def test_graphics_imports_come_from_offline_engine(self):
+        sdk = self.install_pdk()
+        upstream = Path(__file__).resolve().parents[1] / 'vendor/qembian'
+        script = (upstream / 'src/sygl/build-clang.sh').read_text(encoding='utf-8')
+        self.assertEqual(script.count(icons._FP1), 1)
+        imports = (upstream / 'models' / icons.MODEL / 'gl/n95imports.txt').read_text(encoding='utf-8')
+        modules = {Path(row.split()[1]).stem.lower() for row in imports.splitlines()
+                   if row.partition('#')[0].strip()}
+        self.assertEqual(set(icons._IMPORTS), modules)
+        for tool in (None, '7z'):
+            stage = Path(self.enterContext(TemporaryDirectory()))
+            def extract(args, **kw):
+                self.assertTrue(kw['check'])
+                if not tool:
+                    self.assertEqual(args[0], 'podman')
+                    self.assertIn('--network=none', args)
+                    self.assertIn('--pull=never', args)
+                for module in modules:
+                    self.assertIn(f'epoc32/release/armv5/lib/{module}.dso', args)
+                    (stage / 'sygl-imports' / (module + '.dso')).write_bytes(b'import')
+            with patch.object(icons.shutil, 'which', return_value=tool), patch.object(icons.subprocess, 'run', extract):
+                actual, lib, flags = icons._graphics_sdk(self.home, stage)
+            self.assertEqual(actual, sdk)
+            self.assertEqual(lib.parent, stage)
+            self.assertIn('Symbian_OS.hrh', flags)
+
+    def test_no_sdk_and_incomplete_archive_report_the_missing_input(self):
+        with patch.dict(os.environ, S60SDK=str(self.home / 'missing')):
+            with self.assertRaisesRegex(RuntimeError, 'Missing graphics development files'):
+                icons._graphics_sdk(self.home, self.side)
+        self.install_pdk()
+        with patch.object(icons.subprocess, 'run'), self.assertRaisesRegex(RuntimeError, 'euser.dso'):
+            icons._graphics_sdk(self.home, self.side)
+
+    def test_setup_installs_graphics_libraries_for_first_link(self):
+        sdk = self.install_pdk()
+        imports = self.home / 'models' / icons.MODEL / 'gl/n95imports.txt'
+        imports.parent.mkdir(parents=True)
+        imports.write_text('Symbol EUser.dll expected_export\n')
+        reader = Mock()
+        reader.from_dso.return_value = {1: ('expected_export', False)}
+
+        def compile_or_extract(args, **kw):
+            if args[0] == '7z':
+                out = Path(args[4][2:])
+                for module in icons._IMPORTS:
+                    (out / (module + '.dso')).write_bytes(b'import')
+
+        with patch.dict(sys.modules, dso_ordinals=reader), \
+                patch.object(icons.shutil, 'which', return_value='7z'), \
+                patch.object(icons.subprocess, 'run', side_effect=compile_or_extract) as run:
+            icons.check(self.home)
+            actual, lib, _ = icons._graphics_sdk(self.home, self.side)
+            self.assertEqual(run.call_count, 2)
+            self.assertEqual(actual, sdk)
+            self.assertEqual(lib, icons._library_cache(self.home))
+
+    def test_setup_rejects_missing_graphics_symbol_before_import(self):
+        imports = self.home / 'models' / icons.MODEL / 'gl/n95imports.txt'
+        imports.parent.mkdir(parents=True)
+        imports.write_text('Symbol EUser.dll expected_export\n')
+        lib = self.home / 'lib'
+        lib.mkdir()
+        for name in icons._IMPORTS:
+            (lib / (name + '.dso')).touch()
+        reader = Mock()
+        reader.from_dso.return_value = {1: ('not_the_export', False)}
+        with patch.dict(sys.modules, dso_ordinals=reader), \
+                patch.object(icons, '_graphics_sdk', return_value=(self.home, lib, icons._PDK)), \
+                self.assertRaisesRegex(RuntimeError, 'expected_export'):
+            icons.check(self.home)
+        self.assertFalse((self.original / 'symindex.json').exists())
 
     def test_reuse_cache_until_base_rom_changes(self):
         model = icons.MODEL + '@35.0.001-ifz-abc123def456'

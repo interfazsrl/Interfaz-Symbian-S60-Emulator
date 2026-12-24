@@ -23,4 +23,4 @@ Symbian also scans for nearby Bluetooth Classic devices through the host.
 Pair physical devices on the host. See Help > Bluetooth for file transfers.
 
 Keep the .local folder with the app. It contains your engine and phone data.
-For setup details and optional SDK support, see docs/engine.md.
+For setup details, see docs/engine.md.

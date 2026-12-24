@@ -1,3 +1,4 @@
+from io import BytesIO
 from pathlib import Path
 import stat,queue,struct,time,shlex,json,zlib,logging,re
 import paramiko
@@ -84,7 +85,13 @@ def publish_helper(sftp,source,remote):
     # empty or partly uploaded module.
     temp=remote+'.'+secrets.token_hex(10)+'.tmp'
     try:
-        sftp.put(str(source),temp)
+        if source.name=='ESTARTCOMP.TXT':
+            # Source archives can contain LF. EStart expects CRLF and the
+            # ROM composer embeds the uploaded drive map byte for byte.
+            data=source.read_bytes().replace(b'\r\n',b'\n').replace(b'\n',b'\r\n')
+            sftp.putfo(BytesIO(data),temp,file_size=len(data))
+        else:
+            sftp.put(str(source),temp)
         sftp.posix_rename(temp,remote)
     except Exception:
         try:sftp.remove(temp)

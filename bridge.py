@@ -354,17 +354,15 @@ try:
         if online:
             import access_point
             studio_live.notify('message','Preparing virtual SIM and Internet access point...')
-            rom=access_point.access_rom(name,model,sdk,run)
+            rom=access_point.access_rom(name,model,run)
         elif model.partition('@')[0]=='nokia-3250-rm38':
             # Existing imports also need the corrected rotated LCD stride.
             import access_point
-            try:rom=access_point.access_rom(name,model,sdk,run)
+            try:rom=access_point.access_rom(name,model,run)
             except (OSError,ValueError,RuntimeError,sp.SubprocessError) as exc:
                 print('Display update unavailable:',exc,file=log,flush=True)
                 studio_live.notify('message','Could not update the 3250 landscape display driver.')
-        if not rom and model.partition('@')[0]=='nokia-n95-8gb-rm320' and not (sdk/'include/e32base.h').is_file():
-            studio_live.notify('message','Install the S60 FP1 SDK for N95 animated icons.')
-        elif not rom:
+        if not rom:
             rom=icon_rom(name,model,run)
         if not rom:
             from studio_startup import startup_rom

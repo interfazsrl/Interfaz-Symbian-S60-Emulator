@@ -189,7 +189,7 @@ def _build_lock(path):
         yield
 
 
-def access_rom(name, model, sdk, run):
+def access_rom(name, model, run):
     """Cache the virtual modem runtime independently of the current SIM name."""
     import device
     import instance
@@ -213,7 +213,7 @@ def access_rom(name, model, sdk, run):
     for path in (original / 'hybrid.img', original / 'kernel-side.img', *sorted(original.glob('rofs*.img'))):
         info = path.stat()
         digest.update(f'{path.name}:{info.st_size}:{info.st_mtime_ns}\n'.encode())
-    icons = model.partition('@')[0] == studio_icons.MODEL and (sdk / 'include/e32base.h').is_file()
+    icons = model.partition('@')[0] == studio_icons.MODEL
     if icons:
         digest.update(studio_icons._paths(name, model)[2].name.encode())
     folder = side / 'access' / digest.hexdigest()[:16]

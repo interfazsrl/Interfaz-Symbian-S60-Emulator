@@ -12,7 +12,6 @@ import socket
 import ssl
 import subprocess
 import sys
-import tarfile
 import tempfile
 import time
 import urllib.error
@@ -38,7 +37,7 @@ DEBIAN_HASH = ('95353a3ba8480eb3560ccbb6cff82738d9d0fb066cc30fff9ce8d6978468f8cb
 INPUTS = machine.ROOT / '.local' / 'engine-inputs'
 ARCHIVES = ('PDK_4_0a.zip', 'arm-2009q3-63-arm-none-symbianelf-i686-pc-linux-gnu.tar.bz2')
 GUEST = machine.ROOT / 'guest'
-SCRIPTS = ('bootstrap.sh', 'legacy_container.py', 'install_sdk.py')
+SCRIPTS = ('bootstrap.sh', 'legacy_container.py', 'build_icons.py', 'build.sh', 'open_package.cpp')
 
 
 class DownloadError(RuntimeError):
@@ -166,30 +165,6 @@ def download_base(folder):
     tmp.replace(image)
 
 
-def sdk_archive(root):
-    """Only import development headers and import libraries from the selected SDK."""
-    stream = io.BytesIO()
-    names = set()
-    with tarfile.open(fileobj=stream, mode='w:gz') as archive:
-        for folder, extensions in (('include', {'.h', '.inl', '.hrh', '.rh'}),
-                                   ('release/armv5/lib', {'.dso'})):
-            for path in (root / folder).rglob('*'):
-                if not path.is_file() or path.suffix.lower() not in extensions:
-                    continue
-                if path.is_symlink() or not path.resolve().is_relative_to(root.resolve()):
-                    raise ValueError(f'Unexpected link in SDK: {path.name}')
-                name = path.relative_to(root).as_posix().lower()
-                if name in names:
-                    raise ValueError(f'Duplicate SDK file: {name}')
-                names.add(name)
-                archive.add(path, arcname=name, recursive=False)
-    if not {'include/variant/symbian_os_v9.2.hrh', 'include/e32base.h',
-            'release/armv5/lib/euser.dso'} <= names:
-        raise ValueError('Select the Epoc32 folder of the S60 3rd Edition FP1 SDK.')
-    stream.seek(0)
-    return stream
-
-
 def wait_for_boot(folder, process):
     # QEMU opens its forwarding socket before sshd starts. Paramiko logs the
     # handshake traceback for each failed probe, even though we handle retries.
@@ -261,8 +236,8 @@ def provision():
     print('Starting a new appliance with temporary network access for build dependencies.')
     with appliance(folder, online=True) as client:
         with client.open_sftp() as sftp:
-            send_script(sftp, 'bootstrap.sh')
-            send_script(sftp, 'legacy_container.py')
+            for name in SCRIPTS:
+                send_script(sftp, name)
             for name in ARCHIVES:
                 path = INPUTS / name
                 if path.is_file():
@@ -274,31 +249,15 @@ def provision():
     print('Engine installed. Normal startup uses an offline appliance.')
 
 
-def install_sdk(archive):
-    print('Installing the optional SDK in offline mode...')
-    with appliance(machine.VM, online=False) as client:
-        with client.open_sftp() as sftp:
-            send_script(sftp, 'install_sdk.py')
-            sftp.putfo(archive, 'fp1-input.tar.gz')
-        if machine.execute(client, 'python3 install_sdk.py'):
-            raise RuntimeError('Cannot install the optional SDK. Check the selected Epoc32 folder.')
-
-
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--check', action='store_true', help='Check host prerequisites without starting a VM.')
-    parser.add_argument('--sdk', type=Path, help='Optional path to the S60 3rd Edition FP1 Epoc32 folder.')
     options = parser.parse_args()
     check(install=not options.check)
-    sdk = sdk_archive(options.sdk) if options.sdk else None
     if options.check:
         return
     if not machine.ready():
         provision()
-    if sdk:
-        install_sdk(sdk)
-    else:
-        print('For N95 8GB animated icons, see docs/engine.md.')
     print('You can now open Interfaz Symbian S60 Emulator.')
 
 

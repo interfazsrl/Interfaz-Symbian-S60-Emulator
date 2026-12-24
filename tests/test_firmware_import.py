@@ -4,7 +4,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import tomllib
 from unittest import TestCase
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 from studio.devices import PHONES, ROOT
 
@@ -113,6 +113,27 @@ class FirmwareImport(TestCase):
                 with self.assertRaises(ValueError) as err:
                     phone.match(self.inputs((*FILES[code][:-1],wrong)))
                 self.assertIn(phone.version, str(err.exception))
+
+    def test_drive_maps_reach_the_composer_with_crlf_from_any_checkout(self):
+        from studio.runner import Runner
+        expected = b'C: 1 ELOCAL FAT\r\nE: 2 ELOCAL FAT\r\n'
+        for code in ('RM-38', 'RM-55'):
+            phone = MODELS[code]
+            source = self.directory / 'guest' / phone.engine / 'ESTARTCOMP.TXT'
+            source.parent.mkdir(parents=True)
+            for content in (expected, expected.replace(b'\r\n', b'\n'), expected.replace(b'\r\n', b'\n', 1)):
+                with self.subTest(model=code, content=content):
+                    source.write_bytes(content)
+                    ssh = MagicMock()
+                    sftp = ssh.open_sftp.return_value.__enter__.return_value
+                    with patch('studio.runner.ROOT', self.directory):
+                        Runner(phone, 'build').upload(ssh)
+                    sftp.putfo.assert_called_once()
+                    stream, temp = sftp.putfo.call_args.args
+                    self.assertEqual(stream.getvalue(), expected)
+                    self.assertEqual(sftp.putfo.call_args.kwargs['file_size'], len(expected))
+                    sftp.posix_rename.assert_any_call(temp, 'engine/models/' + phone.engine + '/ESTARTCOMP.TXT')
+                    self.assertEqual(source.read_bytes(), content)
 
     def test_3250_example_set_always_uses_a_variant(self):
         from studio.runner import Runner

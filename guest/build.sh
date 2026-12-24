@@ -19,9 +19,10 @@ case "$mode" in
     *) sc_die "Unknown phone helper: $mode" ;;
 esac
 
-# An optional FP1 SDK is normally absent. The engine already supplies the
-# Symbian headers and a verified archive of ARM import libraries.
-if [[ -f $SDK/include/variant/symbian_os_v9.2.hrh && -f $SDK/include/e32base.h ]]; then
+# Use the engine's own toolchain on every installation. Keep compatibility
+# with earlier appliances that only have the older headers.
+if [[ ! -s $ROOT/cache/pdk4.0a/binaries_armv5_lib.7z.zip || ! -s $ROOT/build/epocroot/epoc32/include/e32base.h ]] &&
+   [[ -f $SDK/include/variant/symbian_os_v9.2.hrh && -f $SDK/include/e32base.h ]]; then
     sc_cxxflags "$SDK" symbian_os_v9.2.hrh -D__EXE__ -I"$OBJ"
 else
     SDK="$ROOT/build/epocroot/epoc32"

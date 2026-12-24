@@ -82,7 +82,7 @@ class AccessPointTests(TestCase):
             ap.isc_driver('unrecognized modem')
         with patch.dict(sys.modules, studio_icons=Mock()):
             self.device.load.return_value = {'standins': [{'name': 'other'}]}
-            self.assertIsNone(ap.access_rom('sphone', 'model', self.home, None))
+            self.assertIsNone(ap.access_rom('sphone', 'model', None))
 
     def test_3250_offline_display_cache_tracks_both_sources(self):
         model = 'nokia-3250-rm38@variant'
@@ -101,7 +101,7 @@ class AccessPointTests(TestCase):
             (args[3] / 'result/modem.img').write_bytes(b'runtime')
 
         def runtime():
-            return ap.access_rom('sphone', model, self.home, compose)
+            return ap.access_rom('sphone', model, compose)
 
         with patch.dict(sys.modules, studio_icons=Mock()), patch.object(ap, '_build_modem') as compile_kernel:
             original = runtime()
@@ -132,23 +132,27 @@ class AccessPointTests(TestCase):
 
         def compose(*args):
             self.assertFalse(lock().closed)
-            (args[3] / 'result/modem.img').write_bytes(b'runtime')
+            online_icons = args[4] == 'nokia-n95-8gb-rm320'
+            self.assertEqual(args[5], '1' if online_icons else '0')
+            (args[3] / 'result' / ('icons.img' if online_icons else 'modem.img')).write_bytes(b'runtime')
 
-        with patch.dict(sys.modules, studio_icons=Mock()), patch.object(ap, '_build_modem', side_effect=build) as compile_kernel:
+        graphics = Mock(MODEL='nokia-n95-8gb-rm320')
+        graphics._paths.return_value = (None, None, Path('sygl-cache'), None)
+        with patch.dict(sys.modules, studio_icons=graphics), patch.object(ap, '_build_modem', side_effect=build) as compile_kernel:
             for name, model in [('s159', 'nokia-n95-rm159'), ('s320', 'nokia-n95-8gb-rm320')]:
                 side = self.home / name
                 side.mkdir()
                 self.instance.read.return_value = {'_dir': str(side), 'name': name}
                 self.instance.device_id.return_value = model
-                image = ap.access_rom(name, model, self.home, compose)
+                image = ap.access_rom(name, model, compose)
                 self.assertTrue(lock().closed)
-                self.assertEqual(image, ap.access_rom(name, model, self.home, compose))
+                self.assertEqual(image, ap.access_rom(name, model, compose))
             self.assertEqual(self.fcntl.flock.call_count, 2)
             self.assertEqual(len({call.args[0].name for call in self.fcntl.flock.call_args_list}), 1)
             # A competing process finishes while this caller is waiting.
             image.unlink()
             self.fcntl.flock.side_effect = lambda *_: image.write_bytes(b'other process')
-            self.assertEqual(ap.access_rom(name, model, self.home, compose).read_bytes(), b'other process')
+            self.assertEqual(ap.access_rom(name, model, compose).read_bytes(), b'other process')
             self.assertEqual(compile_kernel.call_count, 2)
 
     def test_access_helpers_are_rechecked_after_waiting(self):

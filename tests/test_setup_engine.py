@@ -8,7 +8,6 @@ import ssl
 from pathlib import Path
 import subprocess
 import sys
-import tarfile
 import tempfile
 import unittest
 import urllib.error
@@ -18,7 +17,7 @@ import paramiko
 
 import machine
 import setup_engine as setup
-from guest import install_sdk, legacy_container
+from guest import legacy_container
 
 
 class SetupTests(unittest.TestCase):
@@ -201,29 +200,21 @@ class SetupTests(unittest.TestCase):
                 setup.wait_for_boot(self.stage, process)
         self.assertEqual(logger.level, level)
 
-    def test_sdk_filters_and_normalizes_files(self):
-        sdk = self.temp / 'Epoc32'
-        expected = ['Include/Variant/Symbian_OS_v9.2.hrh', 'Include/e32base.h', 'Release/armv5/lib/EUser.dso']
-        with self.assertRaises(ValueError):
-            setup.sdk_archive(sdk)
-        for file in expected + ['Include/test.img', 'Release/armv5/lib/test.exe', 'project.txt']:
-            dst = sdk / file
-            dst.parent.mkdir(exist_ok=True, parents=True)
-            dst.write_bytes(b'test')
-        archive = self.temp / 'sdk.tar.gz'
-        archive.write_bytes(setup.sdk_archive(sdk).read())
-        out = self.temp / 'offline'
-        install_sdk.unpack(archive, out)
-        files = [p.relative_to(out).as_posix() for p in out.rglob('*') if p.is_file()]
-        self.assertCountEqual(files, [f.lower() for f in expected])
-
-    def test_unexpected_sdk_content_rejected(self):
-        archive = self.temp / 'sdk.tar.gz'
-        with tarfile.open(archive, 'w:gz') as package:
-            package.addfile(tarfile.TarInfo('include/../outside.h'))
-        with self.assertRaisesRegex(ValueError, 'Unexpected SDK'):
-            install_sdk.unpack(archive, self.temp / 'out')
-        self.assertFalse((self.temp / 'out' / 'outside.h').exists())
+    def test_fresh_setup_installs_graphics_and_agent_tools_without_phone_firmware(self):
+        with patch.object(setup, 'download_base'), patch.object(setup, 'appliance') as vm, \
+                patch.object(machine, 'execute', return_value=0) as execute, \
+                patch.object(machine, 'prepare'):
+            setup.provision()
+        client = vm.return_value.__enter__.return_value
+        sftp = client.open_sftp.return_value.__enter__.return_value
+        files = {call.args[1]: call.args[0].getvalue() for call in sftp.putfo.call_args_list}
+        self.assertIn(b'python3 "$HOME/build_icons.py" --prepare', files['bootstrap.sh'])
+        self.assertIn(b'bash "$HOME/build.sh" agent', files['bootstrap.sh'])
+        self.assertLessEqual({'build_icons.py', 'build.sh', 'open_package.cpp'}, files.keys())
+        self.assertNotIn('install_sdk.py', files)
+        self.assertFalse(any(b'\r\n' in data for data in files.values()))
+        execute.assert_called_once_with(client, 'bash bootstrap.sh')
+        self.assertTrue(self.vm.is_dir())
 
     def test_legacy_mirror_preserves_both_stable_and_lts_versions(self):
         indexes = '\n\n'.join(
