@@ -26,3 +26,13 @@ private directory in the engine.
 The setup tool obtains additional build dependencies separately. Their upstream
 licenses apply. Nokia firmware is supplied by the user. Product names and
 trademarks belong to their respective owners.
+
+The optional offline ROM patch feature uses the Open4All SnR expression
+published with RomPatcher+ 2.6 by Marco Bellino (Il.Socio) and contributors
+under GPL 3.0. The rule text is embedded in studio_rom_patches.py; no
+RomPatcher executable or driver is bundled. Model-specific InstallServer
+replacement binaries are supplied privately by the project owner in
+.local/rompatcher, checked against pinned SHA-256 digests before use, and are
+not part of the source tree or release package. See
+[GPL 3.0](docs/licenses/GPL-3.0.txt) and the RomPatcher+ source distribution
+for the corresponding source.

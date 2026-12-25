@@ -185,7 +185,7 @@ int main(void)
             )
             subprocess.run([str(target)], cwd=temp, check=True, timeout=5)
 
-    def testBoardObjectCompiledOnlyWhenOnline(self):
+    def testAudioClockCanWakeTheBoardOffline(self):
         plan = """
 rule c_COMPILER
  command = cc $in -o $out
@@ -200,9 +200,13 @@ build qemu-system-arm: c_LINKER_RSP hw_arm_ngage.c.o hw_arm_ngage_isi.c.o
             sources, rules = _plan(
                 plan, "qemu-system-arm", "temp", camera=False, tones=True, network=online
             )
-            self.assertEqual("board" in sources, online)
-            self.assertEqual("-Ihw/arm" in rules, online)
+            self.assertIn("board", sources)
+            self.assertIn("-Ihw/arm", rules)
             self.assertIn("build temp/tones.o: c_COMPILER temp/tones.c", rules)
+        board = (ARM_HARDWARE_DIR / "ngage.c").read_text(encoding="utf-8")
+        combined = legacy_sound.injectAudioClock(net.patchBoard(board))
+        self.assertIn("pollPhoneAudio();", combined)
+        self.assertIn("ifz_poll_modem();", combined)
 
     def testDnsDatagramsAndShortPackets(self):
         server = socket.inet_aton("10.0.2.3")

@@ -22,7 +22,7 @@ Use **Add profile** below the phone list to enter a name and product code. Choos
 
 Open **Resources** to monitor the phone, adjust performance or simulate motion. On the N95 and N95 8GB, set **Rotate screen** to **Automatic** in Symbian and choose **Sensors > Follow phone** in the emulator.
 
-Use **Files** to transfer files or install a package on multiple phones. Open **Game Profiler**, **Session Recorder** or **Developer Options** to test your app.
+Use **Files** to transfer files or install a package on multiple phones. Open **Game Profiler**, **Session Recorder** or **Developer Options** to test your app. On supported S60 3rd Edition and S60 5th Edition profiles, **Developer Options > Offline ROM patches** can install the verified InstallServer replacement on C: and apply Open4All to a separate ROM variant while the phone is stopped, with a one-click return to the original state.
 
 Select a 3650, 7650, N-Gage or N-Gage QD and open **Files > Ringtones** to preview melodies from your imported firmware or a local file.
 

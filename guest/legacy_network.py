@@ -97,30 +97,51 @@ def operatorName():
     return clean.strip()[:16].rstrip() or "Interfaz NET"
 
 
-def _registration(name):
-    """NET_REG_INFO_COMMON followed by NET_GSM_REG_INFO, as in the BB5 modem."""
-    # One UCS-2 name, length in characters. The next sub-block is word aligned.
-    size = (8 + len(name) + 3) & ~3
-    fields = bytes((0, size, 0, 2, 1, 0, 1, len(name) // 2))
-    common = (fields + name).ljust(size, b"\0")
-    return (b"\0\x02" + common + _GSM_REG).hex(" ").upper()
+def _registration(model, encodedName, *, includeLocation=True):
+    """Build NET_REG_INFO_COMMON followed by word-aligned NET_GSM_REG_INFO."""
+    # SSI boards omit the two-byte count before the UCS-2 name.
+    if model in _SSI:
+        nameCount = b""
+    else:
+        nameCount = b"\x01\x00"
+    nameFields = nameCount + bytes((1, len(encodedName) // 2)) + encodedName
+    headerLength = 4
+    blockLength = headerLength + len(nameFields)
+    alignedLength = blockLength + (-blockLength % 4)
+    header = bytes((0, alignedLength, 0, 2))
+    commonRegistration = (header + nameFields).ljust(alignedLength, b"\0")
+
+    gsmRegistration = _GSM_REG
+    if not includeLocation:
+        # Clear only the location area and cell ID in the initial indication.
+        gsmRegistration = _GSM_REG[:2] + bytes(6) + _GSM_REG[8:]
+    return (b"\0\x02" + commonRegistration + gsmRegistration).hex(" ").upper()
 
 
-def _operatorTable(original, model, name):
+def _operatorTable(original, model, encodedName):
     # MMGSMWCDMA 0x51433154 (NHL-10) reads 34 bytes at offset 12 and a
     # display flag at 46. isimsg 0x5034784c converts big-endian UCS-2.
     # A clear display bit selects the SIM name on the home network.
-    spn = name.ljust(34, b"\0").hex(" ").upper()
+    serviceProviderName = encodedName.ljust(34, b"\0").hex(" ").upper()
     if model in _SSI:
         prefix = "rq10"
     else:
         prefix = "2C"
     base = re.sub(
         r"^reply 09 21 22 len=38 2C 01.*$",
-        f"reply 09 21 22 {prefix} 01 {spn} 00 00",
+        f"reply 09 21 22 {prefix} 01 {serviceProviderName} 00 00",
         original,
         flags=re.MULTILINE,
     )
+    if model in _SSI:
+        # SIM service 3E reads a separate operator name with 25 UCS-2 code units.
+        simOperatorName = encodedName.ljust(50, b"\0").hex(" ").upper()
+        base = re.sub(
+            r"^reply 09 33 34 len=52 3E 01.*$",
+            f"reply 09 33 34 3E 01 {simOperatorName}",
+            base,
+            flags=re.MULTILINE,
+        )
     # Service 17 (SPN) allocated and active in the GSM SIM service table.
     base = re.sub(
         r"^reply 09 13 14 len=7 11 01.*$",
@@ -139,16 +160,14 @@ def modemTable(original, model):
     if model not in LEGACY_NETWORK_MODELS:
         raise ValueError("This phone has no virtual GPRS modem.")
     base = re.sub(r"^reply (?:0A 00|31 19) .*$", "", original, flags=re.MULTILINE | re.IGNORECASE)
-    name = operatorName().encode("utf-16-be")
-    base = _operatorTable(base, model, name)
-    registration = _registration(name)
+    encodedName = operatorName().encode("utf-16-be")
+    base = _operatorTable(base, model, encodedName)
+    registration = _registration(model, encodedName)
     if model in _SSI:
         activationBytes = "01 05 0C 08 69 6E 74 65 72 6E 65 74 00"
-    else:
-        activationBytes = "00"
-    if model in _SSI:
         replyPattern = ""
     else:
+        activationBytes = "00"
         replyPattern = "reply+ 31 08 1E 01 02"
     sim = _SIM.format(
         registration=registration,
@@ -158,11 +177,17 @@ def modemTable(original, model):
     )
     if model in _SSI:
         _, channel, display, pipe = _SSI[model]
+        # Signal SIM and GSM readiness first. The idle screen gets the cell
+        # location when the phone queries its registration.
+        initialRegistration = _registration(model, encodedName, includeLocation=False)
         return (
             base
             + sim
             + f"""
-ind {channel} {channel:02X} 0A 02 {registration} media=00
+ind {channel} {channel:02X} 09 EF 0D 0B 08 00 00 media=00
+ind {channel} {channel:02X} 0A 35 00 01 2C 08 01 01 00 00 00 00 media=00
+ind {channel} {channel:02X} 0A 02 {initialRegistration} media=00
+reply+ 0A 00 02 {registration}
 ind {channel} {channel:02X} 0A 1E 64 46 media=00
 reply 09 21 22 @01 len=90 01 24
 ind {channel} {channel:02X} 31 15 01 00 media=00

@@ -76,6 +76,7 @@ class ModemTones(TestCase):
                     self.assertTrue(replies.startswith(original))
                     self.assertEqual(replies.count("reply 0B 19 "), 1)
                     self.assertIn("reply E8 2A 2B", replies)
+                    self.assertIn("reply E8 27 2B", replies)
                     self.assertIn("reply E8 20 21", replies)
                     self.assertEqual(source.read_text(), original)
             self.assertEqual(legacy_sound.audioOptions(root, "nokia6600", sound, []), [])
@@ -377,6 +378,37 @@ class ModemTones(TestCase):
         quiet[16] = 0
         self.assertFalse(legacy_sound.render(quiet, guest.RATE))
 
+    def testDigitalPreviewFollowsDevSoundStartAndStop(self):
+        stream = legacy_sound.ToneStream(guest.RATE)
+        sender = guest.PhoneSound()
+        sender.header = False
+        self.addCleanup(sender.close)
+        block = struct.pack("<hh", 920, -920) * 960
+        record = struct.pack(">H", legacy_sound.PCM_MARKER + len(block)) + block
+        stream.feed(record[:517])
+        self.assertFalse(stream.pull(1))
+        stream.feed(record[517:])
+        for _ in range(6):
+            output = stream.pull(stream.deadline)
+            self.assertEqual(len(output), guest.RATE // 50 * 4)
+            samples = memoryview(output).cast("h")
+            self.assertGreater(max(samples), 800)
+            self.assertLess(min(samples), -800)
+            self.assertEqual(samples[::2], samples[1::2])
+            sender.consume(output)
+        self.assertEqual(len(sender.queue), 6)
+        self.assertFalse(stream.pull(stream.deadline))
+        stream.feed(record + record)
+        self.assertTrue(stream.pull(stream.deadline))
+        stop = struct.pack(">H", legacy_sound.PCM_MARKER)
+        stream.feed(stop)
+        self.assertFalse(stream.pull(stream.deadline))
+        self.assertFalse(stream.digital)
+        stream.feed(self._record(self.interfaceTone))
+        self.assertEqual(
+            stream.pull(stream.deadline), legacy_sound.render(self.interfaceTone, guest.RATE)
+        )
+
     def testModemHookUsesOnlyTheKnownRequestHandler(self):
         root = Path(__file__).resolve().parents[1]
         source = (root / "vendor/qembian/src/qemu-ngage/hw/arm/ngage_isi.c").read_text(
@@ -389,6 +421,8 @@ class ModemTones(TestCase):
         self.assertIn(f"packet[{legacy_sound.RECORD_SIZE}]", staged)
         with self.assertRaises(RuntimeError):
             legacy_sound.injectTones("unknown modem")
+        with self.assertRaises(RuntimeError):
+            legacy_sound.injectAudioClock("unknown board")
 
     def testOnlyOneCombinedEnginePerSession(self):
         sound = Mock()
@@ -400,6 +434,7 @@ class ModemTones(TestCase):
         ):
             build.return_value = "offline"
             legacy_sound.connectTones(sound, Path("engine"), "nokia6600", online=True)
+            self.assertNotIn("IFZ_DCT4_AUDIO", os.environ)
             os.environ["IFZ_CAMERA_FRAME"] = "sensor"
             legacy_sound.connectTones(sound, Path("engine"), "nokia6600")
             build.assert_not_called()
@@ -408,6 +443,7 @@ class ModemTones(TestCase):
             build.assert_called_once()
             self.assertEqual(os.environ["NGAGE_QEMU"], "offline")
             self.assertEqual(os.environ["IFZ_MODEM_TONES"], "pipe")
+            self.assertEqual(os.environ["IFZ_DCT4_AUDIO"], "1")
             stream = sound.openPipe.call_args.args[0]
             self.assertIsInstance(stream, legacy_sound.ToneStream)
             self.assertEqual(stream.rate, guest.RATE)
@@ -422,7 +458,8 @@ rule c_LINKER_RSP
  command = cc $in -o $out
 build hw_arm_ngage_cam.c.o: c_COMPILER hw/arm/ngage_cam.c
 build hw_arm_ngage_isi.c.o: c_COMPILER hw/arm/ngage_isi.c
-build qemu-system-arm: c_LINKER_RSP soc.o hw_arm_ngage_cam.c.o hw_arm_ngage_isi.c.o
+build hw_arm_ngage.c.o: c_COMPILER hw/arm/ngage.c
+build qemu-system-arm: c_LINKER_RSP hw_arm_ngage.c.o hw_arm_ngage_cam.c.o hw_arm_ngage_isi.c.o
 """
         for camera in (False, True):
             sources, rules = _plan(plan, "qemu-system-arm", "temp", camera=camera, tones=True)
@@ -433,7 +470,7 @@ build qemu-system-arm: c_LINKER_RSP soc.o hw_arm_ngage_cam.c.o hw_arm_ngage_isi.
                 obj = "temp/camera.o"
             else:
                 obj = "hw_arm_ngage_cam.c.o"
-            self.assertIn(f"build temp/engine: c_LINKER_RSP soc.o {obj} temp/tones.o", rules)
+            self.assertIn(f"build temp/engine: c_LINKER_RSP temp/board.o {obj} temp/tones.o", rules)
         with self.assertRaises(RuntimeError):
             _plan(plan.replace("ngage_isi", "unknown"), "qemu-system-arm", "temp", tones=True)
 

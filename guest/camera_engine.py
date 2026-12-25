@@ -91,7 +91,7 @@ def _plan(
     for enabled, part, name in (
         (camera, "_cam", "camera"),
         (tones or network, "_isi", "tones"),
-        (network, "", "board"),
+        (network or tones, "", "board"),
         (bluetooth, "_lprf", "bluetooth"),
         (bc02, "", "uart"),
         (mmc, "_mmc", "mmc"),
@@ -162,10 +162,11 @@ def cameraEngine(baseExecutable, *, camera=True, tones=False, network=False):
         digest.update(helper.with_name("legacy_bluetooth.py").read_bytes())
     if tones:
         if __package__:
-            from .legacy_sound import injectTones
+            from .legacy_sound import DIGITAL_HEADER, injectAudioClock, injectTones
         else:
-            from legacy_sound import injectTones
+            from legacy_sound import DIGITAL_HEADER, injectAudioClock, injectTones
         digest.update(helper.with_name("legacy_sound.py").read_bytes())
+        digest.update(DIGITAL_HEADER.read_bytes())
     if network:
         if __package__:
             from .legacy_network import patchBoard, patchModem
@@ -209,7 +210,10 @@ def cameraEngine(baseExecutable, *, camera=True, tones=False, network=False):
             if name == "uart":
                 text = patchUart(text)
             if name == "board":
-                text = patchBoard(text)
+                if network:
+                    text = patchBoard(text)
+                if tones:
+                    text = injectAudioClock(text)
             if name == "tones":
                 if network:
                     text = patchModem(text)

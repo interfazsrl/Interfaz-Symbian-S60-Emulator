@@ -200,6 +200,8 @@ import studio.developer
 import studio.phone_files
 import studio.package_dialog
 import studio.recorder
+import studio.rom_patches
+from studio.phone_menu import DrawerItem
 import studio.updates
 import studio.ringtones
 from vendor.qembian.tools import fiasco
@@ -212,6 +214,13 @@ assert window.phone == app.PHONES[0]
 assert [action.text() for action in window.menuBar().actions()] == ["File", "Edit", "View", "Help"]
 assert window.list.count() >= 16 and all(phone.files for phone in app.PHONES)
 assert window.windowTitle().endswith("v" + app.__version__)
+developerSection, developerGroup = window.menu.sections["Developer Options"]
+developerButtons = developerGroup.findChildren(DrawerItem)
+assert window.romPatches.text() == "Offline ROM patches"
+developerActions = []
+for button in developerButtons:
+    developerActions.append(button.defaultAction())
+assert window.romPatches in developerActions
 
 mediaPhoneIndex = next(index for index, phone in enumerate(app.PHONES) if phone.code == "RM-320")
 window.list.setCurrentRow(mediaPhoneIndex)

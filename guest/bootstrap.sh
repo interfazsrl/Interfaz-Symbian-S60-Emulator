@@ -28,8 +28,12 @@ cgroup_manager="cgroupfs"
 [network]
 default_rootless_network_cmd="slirp4netns"
 CONFIG
-grep -q "^$USER:" /etc/subuid || sudo usermod --add-subuids 100000-165535 "$USER"
-grep -q "^$USER:" /etc/subgid || sudo usermod --add-subgids 100000-165535 "$USER"
+if ! grep -q "^$USER:" /etc/subuid; then
+    sudo usermod --add-subuids 100000-165535 "$USER"
+fi
+if ! grep -q "^$USER:" /etc/subgid; then
+    sudo usermod --add-subgids 100000-165535 "$USER"
+fi
 
 checkoutRevision() {
     local repositoryDirectory=$1
@@ -65,11 +69,11 @@ while read -r sourceType sourceName sourceUrl sourcePin; do
             mkdir -p "$(dirname "$destination")"
             if [[ -f $HOME/$sourceName ]]; then
                 mv "$HOME/$sourceName" "$destination.part"
-                echo "$sourcePin  $destination.part" | sha256sum --check || {
+                if ! echo "$sourcePin  $destination.part" | sha256sum --check; then
                     rm -f "$destination.part"
                     echo "Replace the invalid copy of $sourceName under .local/engine-inputs before retrying." >&2
                     exit 1
-                }
+                fi
                 mv "$destination.part" "$destination"
                 continue
             fi
@@ -88,10 +92,10 @@ while read -r sourceType sourceName sourceUrl sourcePin; do
                     "${downloadCommand[@]}" -o "$destination.part" "$sourceUrl"
                 fi
             fi
-            echo "$sourcePin  $destination.part" | sha256sum --check || {
+            if ! echo "$sourcePin  $destination.part" | sha256sum --check; then
                 rm -f "$destination.part"
                 exit 1
-            }
+            fi
             mv "$destination.part" "$destination"
             ;;
     esac
@@ -144,10 +148,10 @@ for mapFile in personalities/*/exec.map; do
 done
 python3 -I tools/personality/gen_exec_map.py \
     "$kernelDirectory/execs.txt" "$kernelDirectory/execpers_map.h" "${personalityMaps[@]}"
-scripts/build-kernel.sh > build/logs/setup-kernel.log 2>&1 || {
+if ! scripts/build-kernel.sh > build/logs/setup-kernel.log 2>&1; then
     tail -30 build/logs/setup-kernel.log
     exit 1
-}
+fi
 for kernelBinary in _template_ekern.exe efile.exe euser_v5.dll efsrv.dll; do
     test -s "build/epocroot/epoc32/release/armv5/udeb/$kernelBinary"
 done

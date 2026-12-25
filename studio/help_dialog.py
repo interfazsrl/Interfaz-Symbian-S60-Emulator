@@ -250,6 +250,10 @@ TOPICS = (
                 "Compare phones",
                 "Open View > Live stats or View > Network monitor to compare all open phones.",
             ),
+            (
+                "Offline ROM patches",
+                "Open Developer Options > Offline ROM patches to view the selected phone's status.",
+            ),
         ),
     ),
     (

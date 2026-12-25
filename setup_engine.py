@@ -156,11 +156,17 @@ def installQemu():
         # Only the verified Windows installer needs elevation. Keep the emulator
         # and the appliance build in the current user's session.
         shell = Path(os.environ["SystemRoot"]) / "System32/WindowsPowerShell/v1.0/powershell.exe"
-        command = (
-            "$ErrorActionPreference='Stop'; "
-            "$p=Start-Process -FilePath '.\\qemu-setup.exe' -ArgumentList '/S' "
-            "-WindowStyle Hidden -PassThru -Wait; exit $p.ExitCode"
-        )
+        command = r"""
+$ErrorActionPreference = 'Stop'
+$installerOptions = @{
+    FilePath = '.\qemu-setup.exe'
+    ArgumentList = '/S'
+    WindowStyle = 'Hidden'
+    PassThru = $true
+}
+$installerProcess = Start-Process @installerOptions -Wait
+exit $installerProcess.ExitCode
+"""
         status = subprocess.run(
             [shell, "-NoProfile", "-NonInteractive", "-Command", command], cwd=folder
         ).returncode

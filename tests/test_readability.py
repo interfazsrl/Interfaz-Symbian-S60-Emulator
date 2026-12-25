@@ -1,6 +1,8 @@
 """Keep first-party Python readable without importing the GUI or the guest."""
 
 import ast
+import tokenize
+from io import BytesIO
 from pathlib import Path
 from unittest import TestCase
 
@@ -15,6 +17,7 @@ EXTERNAL_NAMES = {
     "studio/updates.py": {"redirect_request"},
     "studio/wap.py": {"handle_starttag", "handle_endtag", "handle_data"},
     "tests/test_camera.py": {"id"},  # QCameraDevice test double
+    "tests/test_rom_patches.py": {"device_id"},  # Qembian instance API test double
 }
 TEST_API_NAMES = {"return_value", "side_effect", "external_attr", "inquiry_mode"}
 
@@ -54,12 +57,29 @@ def checkName(name, exceptions):
     return None
 
 
+def checkLayout(source, relativePath):
+    # INDENT tokens represent real block boundaries, excluding wrapped
+    # arguments, comments and embedded text such as help or guest scripts.
+    blockDepth = 0
+    for token in tokenize.tokenize(BytesIO(source).readline):
+        if token.type == tokenize.INDENT:
+            blockDepth = blockDepth + 1
+            if token.string != "    " * blockDepth:
+                yield f"{relativePath}:{token.start[0]} Use four spaces per block"
+        elif token.type == tokenize.DEDENT:
+            blockDepth = blockDepth - 1
+        elif token.type == tokenize.OP and token.string == ";":
+            yield f"{relativePath}:{token.start[0]} Put each statement on its own line"
+
+
 def checkSource(path):
     relativePath = path.relative_to(ROOT).as_posix()
     exceptions = EXTERNAL_NAMES.get(relativePath, set())
     if relativePath.startswith("tests/"):
         exceptions = exceptions | TEST_API_NAMES
-    tree = ast.parse(path.read_bytes(), filename=relativePath)
+    source = path.read_bytes()
+    tree = ast.parse(source, filename=relativePath)
+    yield from checkLayout(source, relativePath)
     for node in ast.walk(tree):
         problem = checkName(declaredName(node), exceptions)
         if isinstance(node, (ast.Lambda, ast.AugAssign, ast.NamedExpr, ast.IfExp)):
@@ -72,6 +92,17 @@ def checkSource(path):
 
 
 class ReadabilityTests(TestCase):
+    def testBlockLayoutIgnoresWrappedCallsAndText(self):
+        source = b"if ready:\n    report(\n        'first; second',\n    )\n"
+        self.assertEqual(list(checkLayout(source, "example.py")), [])
+
+    def testRejectCompressedLayout(self):
+        source = b"if ready:\n  start(); finish()\n"
+        problems = list(checkLayout(source, "example.py"))
+        self.assertEqual(len(problems), 2)
+        self.assertIn("four spaces", problems[0])
+        self.assertIn("own line", problems[1])
+
     def testFirstPartySources(self):
         issues = []
         for path in sorted(sourceFiles()):

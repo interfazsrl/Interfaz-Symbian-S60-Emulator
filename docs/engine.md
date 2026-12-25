@@ -67,6 +67,12 @@ Pair physical devices on the host. Select a received file and choose **Forward t
 
 Open **Developer Options > Activity log**. Each window keeps up to 1,500 events in memory. Use **Ctrl+F** to search and **Copy all** or **Copy selection** to copy entries.
 
+## Offline ROM patches
+
+On supported S60 3rd Edition and S60 5th Edition profiles, stop the phone and open **Developer Options > Offline ROM patches**. **Apply offline patches** installs the verified model-specific InstallServer replacement on the internal C: drive and composes a separate ROM variant with Open4All already applied. **Restore original ROM** removes that replacement or restores the previous C: file and switches back to the untouched original ROM. Imported Phoenix files and the normal ROM are not modified. No antivirus, quarantine or RomPatcher driver is needed inside Symbian. The first application requires a phone that has already been started once so the original ROM and internal drive exist. The project owner supplies the InstallServer binaries in the private `.local/rompatcher` folder; they are not part of the source tree.
+
+The InstallServer assets are pinned by size and SHA-256. Selection follows the supplied S60 resources: the Symbian 9.1 binary for N73, the Symbian 9.2 binary for N93, N95, N95 8GB and E71, the Symbian 9.3/9.4 binary for E72 and 5800 XpressMusic, and the dedicated Nokia 3250 binary for 3250. Open4All is a build-time byte patch verified against the stock `efile.exe`. A missing or modified asset, an unknown model or an unmatched stock module is refused without changing the active ROM.
+
 ## Updates
 
 Use **Help > Check for updates** in a portable installation. Stop all phones and close extra windows before confirming. The updater verifies the release archive, keeps `.local` in place and runs setup only if QEMU or the engine is missing. In a source checkout, it opens the release page instead of replacing your files.
@@ -75,7 +81,9 @@ Use **Help > Check for updates** in a portable installation. Stop all phones and
 
 Audio plays through the default host output. Check the phone profile, the volume in the Symbian app and the host volume mixer. DCT4 phones play keypad tones and supported sequences of notes sent by the phone. The 6630 and N70 audio DSP is not emulated.
 
-On the 3650, 7650, N-Gage and N-Gage QD, **Profiles** can play Nokia Smart Messaging melodies when the phone sends a tone command. Use **Files > Ringtones** for polyphonic MIDI. Select a tone from the imported firmware or choose **Open file**, then press **Play**. The preview has its own volume control and plays up to 30 seconds of Nokia RNG or 45 seconds of MIDI, RIFF MIDI, PCM WAV or RTTTL. MIDI instruments are synthesized on the PC.
+On the 3650, 7650, N-Gage and N-Gage QD, open **Profiles > General > Personalise > Ringing tone**. Leave a ringtone highlighted for a moment to hear the preview. Scrolling stops playback. The emulator plays digital audio from the phone as well as Nokia Smart Messaging melodies.
+
+To preview files separately, open **Files > Ringtones**. Select a tone from the imported firmware or choose **Open file**, then press **Play**. This player has its own volume control and plays up to 30 seconds of Nokia RNG or 45 seconds of MIDI, RIFF MIDI, PCM WAV or RTTTL. MIDI instruments in this player are synthesized on the host.
 
 ## Host camera
 

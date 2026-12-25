@@ -344,6 +344,11 @@ class Studio(QMainWindow):
             return self.workspace.tool("inspector")
 
         self.inspector = self.menu.addAction("Network Inspector", openNetworkInspector)
+
+        def openOfflineRomPatches():
+            return self.workspace.tool("rompatcher")
+
+        self.romPatches = self.menu.addAction("Offline ROM patches", openOfflineRomPatches)
         for section in (
             (self.rom,),
             ("Files", self.explorer, self.ringtones, self.package, self.romFolder),
@@ -369,7 +374,7 @@ class Studio(QMainWindow):
             ),
             (self.profiler,),
             (self.recorderAction,),
-            ("Developer Options", self.debugger, self.inspector, self.logAction),
+            ("Developer Options", self.debugger, self.inspector, self.logAction, self.romPatches),
         ):
             self.menu.section(*section)
 
@@ -685,6 +690,14 @@ class Studio(QMainWindow):
         self.list.setEnabled(not busy)
         self.search.setEnabled(not busy)
         self.add.setEnabled(not busy and self.profileError is None)
+        from studio.rom_patches import supportsOfflinePatches
+
+        offlinePatchSupport = supportsOfflinePatches(phone)
+        self.romPatches.setEnabled(offlinePatchSupport)
+        if offlinePatchSupport:
+            self.romPatches.setToolTip("InstallServer and Open4All offline setup for S60 3rd Edition and S60 5th Edition.")
+        else:
+            self.romPatches.setToolTip("Available only for supported S60 3rd Edition and S60 5th Edition phones.")
         self.rom.setEnabled(not busy and (bool(phone.engine) or early_import.handles(phone)))
         self.romFolder.setVisible(bool(stored))
         self.romFolder.setEnabled(not busy)

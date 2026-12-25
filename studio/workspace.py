@@ -27,12 +27,13 @@ from .shortcuts import KeyboardDialog, defaults, loadMap
 
 NOTES = """### What's new
 
-- Fixed virtual SIM startup on existing installations that reported exit status 125.
-- On the 3650, 7650, N-Gage and N-Gage QD, open **Files > Ringtones** to listen to supported ROM or local files.
-- The phone audio driver now plays Nokia RNG melodies and handles stop requests.
-- Use **Files > File explorer** to browse the phone and **Help > Check for updates** to get new releases.
+- Fixed silent MIDI previews in **Profiles > General > Personalise > Ringing tone** on S60 1st Edition. Stop scrolling to hear the selected ringtone. Tested on N-Gage QD and Nokia 3650.
+- Improved virtual operator name display on Nokia N70 and 6630.
+- **Developer Options > Offline ROM patches** is available on supported S60 3rd and 5th Edition profiles. The separate model-specific files are not included.
 
 ### Install or update
+
+**From 0.3.1** — Stop the phone and choose **Help > Check for updates**. Your existing engine and phone data are kept.
 
 **New installation** — Extract the full Windows ZIP and run **Setup Engine.cmd**. ROMs are not included. Use **Import ROM** with the matching Nokia Phoenix firmware files.
 
@@ -124,7 +125,7 @@ class Workspace:
         self.keys = loadMap(self.settings, phone, self.defaultKeys)
         if not self.host.auxiliary:
             self.settings.setValue("lastPhone", phone.profileId)
-        for key in ("profiler", "debugger", "inspector"):
+        for key in ("profiler", "debugger", "inspector", "rompatcher"):
             if key in self.dialogs:
                 self.dialogs[key].close()
 

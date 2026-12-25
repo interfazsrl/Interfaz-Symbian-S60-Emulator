@@ -102,7 +102,10 @@ class Tool(QDialog):
 
     def release(self):
         self.timer.stop()
-        self.bind(None)
+        # Closing a window must not start a fresh status query during teardown.
+        if self.worker is not None:
+            self.detach()
+            self.worker = None
 
     def detach(self):
         pass
@@ -709,4 +712,8 @@ class Overview(Tool):
 def createTool(key, host):
     if key in ("network", "stats"):
         return Overview(host, key == "network")
+    if key == "rompatcher":
+        from .rom_patches import RomPatcherDialog
+
+        return RomPatcherDialog(host)
     return {"profiler": Profiler, "debugger": Debugger, "inspector": Inspector}[key](host)

@@ -1,33 +1,23 @@
-"""DCT4 modem tone requests for the EKA1 engine.
-
-This is the phone's ISI tone generator only. Music and other DSP streams
-need a separate device on these models.
-"""
+"""DCT4 modem tones and first-edition DevSound playback."""
 
 import math
 import os
 import struct
+from collections import deque
 from pathlib import Path
 from typing import NamedTuple
 
 START = "static void on_send(NgageIsiChan *c, unsigned unit, const uint8_t *b, uint32_t len)\n{"
-# Forward only the tone service. ngage_isi_call has a 512-byte request buffer.
-# A record fits in PIPE_BUF so a blocked reader can never stall the phone.
+DIGITAL_HEADER = Path(__file__).with_name("legacy_audio.h")
 HOOK = """
+    if (c && len >= 10 && b[3] == 0xe8 && receiveDigitalAudio(c, b, len)) {
+        return;
+    }
     if (len >= 10 && len <= 512 && b[3] == 0x1f &&
         ((b[9] == 0x01 && len >= 36) || b[9] == 0x04)) {
-        const char *path = getenv("IFZ_MODEM_TONES");
-        if (path) {
-            int tonePipe = open(path, O_WRONLY | O_NONBLOCK | O_CLOEXEC | O_NOFOLLOW);
-            if (tonePipe >= 0) {
-                uint8_t packet[514] = { (uint8_t)(len >> 8), (uint8_t)len };
-                ssize_t bytesWritten;
-                memcpy(packet + 2, b, len);
-                bytesWritten = write(tonePipe, packet, sizeof(packet));
-                (void)bytesWritten;
-                close(tonePipe);
-            }
-        }
+        uint8_t packet[514] = { (uint8_t)(len >> 8), (uint8_t)len };
+        memcpy(packet + 2, b, len);
+        sendPhoneAudio(packet, sizeof(packet));
     }
 """
 
@@ -35,19 +25,54 @@ HOOK = """
 def injectTones(source):
     if source.count(START) != 1:
         raise RuntimeError("Unsupported EKA1 modem source.")
-    return source.replace(START, START + HOOK)
+    return source.replace(START, DIGITAL_HEADER.read_text(encoding="utf-8") + "\n" + START + HOOK)
+
+
+def injectAudioClock(source):
+    """Deliver timed requests through the board's normal NOS receive flag."""
+    entry = "static uint64_t ngage_intc_read(void *opaque, hwaddr addr, unsigned size)\n{"
+    setup = "NgageNos *n = g_new0(NgageNos, 1);"
+    if any(source.count(marker) != 1 for marker in (entry, setup, "} NgageNos;")):
+        raise RuntimeError("Unsupported EKA1 audio clock.")
+    source = source.replace(
+        entry, "static void pollPhoneAudio(void);\n" + entry + "\n    pollPhoneAudio();"
+    )
+    source = source.replace(
+        "} NgageNos;",
+        """} NgageNos;
+static NgageNos *audioModem;
+extern bool ifzRequestAudio(void);
+
+static void pollPhoneAudio(void)
+{
+    if (audioModem && !audioModem->rx_flag && !audioModem->rx_dfc_busy &&
+        !audioModem->dfc && current_cpu && ngm->nos_rx_flag && ifzRequestAudio()) {
+        uint32_t ready = cpu_to_le32(1);
+        if (!cpu_memory_rw_debug(current_cpu, ngm->nos_rx_flag, &ready, 4, true)) {
+            audioModem->rx_flag = ready;
+        }
+    }
+}""",
+    )
+    return source.replace(setup, setup + "\n        audioModem = n;")
 
 
 MAX_REQUEST = 512
 RECORD_SIZE = 2 + MAX_REQUEST
 MAX_DURATION_TICKS = 3000
 MAX_VOICES = 4
+PCM_MARKER = 0x8000
+DIGITAL_RATE = 16000
+MAX_PCM_BYTES = 3840
 
 
 _FIRST_EDITION = {"ngage", "ngageqd", "nokia3650", "nokia7650"}
 _AUDIO_CONTROL = (
     "reply E8 20 21",
     "reply E8 23 24 00 00",
+    # The streaming device consumes normal 27 blocks. Complete the silent
+    # end marker and any unsupported buffer instead of wedging DevSound.
+    "reply E8 27 2B 00 00",
     "reply E8 2A 2B 00 00",
     "reply 0B 19 1A 00 00",
     "reply 0B 04 05 00 00",
@@ -55,12 +80,7 @@ _AUDIO_CONTROL = (
 
 
 def audioOptions(here, model, sound, options):
-    """Keep Profiles responsive when a digital preview precedes a simple tone.
-
-    The first-edition reply table leaves DevSound waiting on stream start.
-    Acknowledge start, data and synchronous stop/cleanup on a session copy.
-    This handshake does not synthesize the digital stream itself.
-    """
+    """Acknowledge stream start, first buffer and stop on a session copy."""
     if model not in _FIRST_EDITION or sound.temp is None:
         return options
     result = list(options)
@@ -332,6 +352,16 @@ def _stereo(program, volume, rate):
     return bytes(pcm)
 
 
+def _digitalSamples(block, rate):
+    """Interpolate the phone's 16 kHz mono output at the mixer rate."""
+    samples = memoryview(block).cast("h")
+    for frame in range(round(len(samples) * rate / DIGITAL_RATE)):
+        position, fraction = divmod(frame * DIGITAL_RATE, rate)
+        first = samples[position]
+        second = samples[min(position + 1, len(samples) - 1)]
+        yield first + (second - first) * fraction // rate
+
+
 class ToneStream:
     """Mix modem channels in 20 ms frames without blocking the command pipe."""
 
@@ -339,6 +369,7 @@ class ToneStream:
         self.rate = rate
         self.buffer = bytearray()
         self.voices = {}
+        self.digital = deque(maxlen=3)
         self.deadline = 0.0
         self.ringing = None
         self.ringFrames = 0
@@ -359,6 +390,7 @@ class ToneStream:
         # on leaving the list also ends it. Ignore a delayed key click from
         # the initial selection for the first 120 ms of audio.
         if request[30:32] in (b"\x02\x4a", b"\x03\x4a"):
+            self.digital.clear()
             self.voices.pop(self.ringing, None)
             key = (sender, "ringtone")
             self.ringing = key
@@ -378,19 +410,35 @@ class ToneStream:
 
     def feed(self, data):
         self.buffer.extend(data)
-        while len(self.buffer) >= RECORD_SIZE:
+        while len(self.buffer) >= 2:
             length = int.from_bytes(self.buffer[:2], "big")
+            # Only the PCM record has a variable length. A zero-byte PCM
+            # record cancels queued samples when Profiles changes selection.
+            if PCM_MARKER <= length <= PCM_MARKER + MAX_PCM_BYTES:
+                size = length - PCM_MARKER
+                if len(self.buffer) < 2 + size:
+                    return
+                if size == 0:
+                    self.digital.clear()
+                elif size % 2 == 0:
+                    self.voices.pop(self.ringing, None)
+                    block = self.buffer[2 : 2 + size]
+                    self.digital.append(_digitalSamples(block, self.rate))
+                del self.buffer[: 2 + size]
+                continue
+            if len(self.buffer) < RECORD_SIZE:
+                return
             if length <= MAX_REQUEST:
                 self._command(self.buffer[2 : 2 + length])
             del self.buffer[:RECORD_SIZE]
 
     def timeout(self, now):
-        if not self.voices:
+        if not self.voices and not self.digital:
             return 0.1
         return max(0.0, self.deadline - now)
 
     def pull(self, now):
-        if not self.voices or now < self.deadline:
+        if now < self.deadline or not (self.voices or self.digital):
             return b""
         frames = self.rate // 50
         # Per-channel amplitude is at most 5200. Four concurrent channels
@@ -409,6 +457,15 @@ class ToneStream:
                 used = frames
         if self.ringing in self.voices:
             self.ringFrames = self.ringFrames + used
+        position = 0
+        while self.digital and position < frames:
+            sample = next(self.digital[0], None)
+            if sample is None:
+                self.digital.popleft()
+                continue
+            mixed[position] = max(-32768, min(32767, mixed[position] + sample))
+            position = position + 1
+        used = max(used, position)
         duration = used / self.rate
         if now - self.deadline > duration:
             self.deadline = now
@@ -428,3 +485,7 @@ def connectTones(sound, here, model, online=False):
         base = here / "build/qemu-ngage/build/qemu-system-arm"
         os.environ["NGAGE_QEMU"] = cameraEngine(base, camera=False, tones=True)
     os.environ["IFZ_MODEM_TONES"] = sound.openPipe(ToneStream(sound.sampleRate))
+    if model in _FIRST_EDITION:
+        os.environ["IFZ_DCT4_AUDIO"] = "1"
+    else:
+        os.environ.pop("IFZ_DCT4_AUDIO", None)

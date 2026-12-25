@@ -521,9 +521,8 @@ class Runner(QThread):
                     for helper in ("studio_bluetooth.py", "bt_object_push.py", radio + ".py"):
                         publishHelper(fileTransfer, ROOT / "guest" / helper, "engine/" + helper)
                 if self.model.legacy and self.model.engine not in ("nokia6630", "nokian70"):
-                    publishHelper(
-                        fileTransfer, ROOT / "guest/legacy_sound.py", "engine/legacy_sound.py"
-                    )
+                    for helper in ("legacy_sound.py", "legacy_audio.h"):
+                        publishHelper(fileTransfer, ROOT / "guest" / helper, "engine/" + helper)
                 if self.online and self.model.legacy:
                     publishHelper(
                         fileTransfer, ROOT / "guest/legacy_network.py", "engine/legacy_network.py"
