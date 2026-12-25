@@ -138,6 +138,7 @@ def main():
         env = dict(os.environ, QT_QPA_PLATFORM="offscreen")
         test = ("import app, pycdlib, paramiko, setup_engine, studio.camera, studio.help_dialog;"
                 "import studio.developer, studio.phone_files, studio.package_dialog, studio.recorder, studio.updates;"
+                "import studio.ringtones;"
                 "from vendor.qembian.tools import fiasco;"
                 "assert studio.camera.QCamera is not None;"
                 "a=app.QApplication([]);w=app.Studio();"
@@ -166,6 +167,7 @@ sftp.put.side_effect = read_helper
 for filename in setup_engine.SCRIPTS:
     setup_engine.send_script(sftp, filename)
 assert all(p.parent == setup_engine.GUEST / 'mesa' for p in setup_engine.graphics_packages(setup_engine.INPUTS))
+assert (setup_engine.GUEST / 'ringtone_library.py').is_file()
 for phone in app.PHONES:
     for action in ('build', 'run'):
         task = SimpleNamespace(model=phone, action=action, pairs=[], variant=True,

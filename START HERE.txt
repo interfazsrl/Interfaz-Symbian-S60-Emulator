@@ -1,6 +1,11 @@
 Interfaz Symbian S60 Emulator (x64)
 
-Run Setup Engine.cmd before opening the emulator for the first time.
+Updating from 0.3.0 or earlier? Close the emulator, wait for the engine to stop
+and back up your installation. Replace the application files with the contents
+of the ZIP. Keep your existing .local folder beside the executable.
+For future releases, use Help > Check for updates.
+
+First installation
 
 1. Extract the entire ZIP to a writable drive with at least 40 GiB free.
 2. Double-click Setup Engine.cmd. Approve the installation prompt if QEMU is missing.

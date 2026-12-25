@@ -141,6 +141,7 @@ class Studio(QMainWindow):
         self.rom_folder=self.menu.addAction('Open ROM folder',self.open_rom_folder)
         self.package=self.menu.addAction('Install package',self.install_dialog)
         self.explorer=self.menu.addAction('File explorer',self.open_files)
+        self.ringtones = self.menu.addAction('Ringtones', self.openRingtones)
         self.skin=self.menu.addAction('Skin')
         self.skin.setCheckable(True)
         self.skin.toggled.connect(self.toggle)
@@ -178,7 +179,7 @@ class Studio(QMainWindow):
         self.recorder_action=self.menu.addAction('Session Recorder',self.open_recorder)
         self.debugger=self.menu.addAction('Live Debugger',lambda:self.workspace.tool('debugger'))
         self.inspector=self.menu.addAction('Network Inspector',lambda:self.workspace.tool('inspector'))
-        for section in ((self.rom,),('Files',self.explorer,self.package,self.rom_folder),
+        for section in ((self.rom,),('Files',self.explorer,self.ringtones,self.package,self.rom_folder),
                         (self.ram,),('Controls',self.rotate_right,self.rotate_left,self.reset_rotation,fit,self.screen_lock,keymap),
                         (self.skin,),('Hardware',self.internet,self.operator_action,self.bluetooth,self.bt_files,self.camera,self.auto_camera),
                         (self.profiler,),(self.recorder_action,),('Developer Options',self.debugger,self.inspector,self.log_action)):
@@ -233,6 +234,20 @@ class Studio(QMainWindow):
         if not self.explorer.isEnabled():return
         self.release()
         open_explorer(self)
+
+    def openRingtones(self):
+        from studio.ringtones import RingtoneDialog
+
+        if not self.ringtones.isEnabled():
+            return
+        self.release()
+        dialog = RingtoneDialog(self, self.phone, self.worker)
+        try:
+            dialog.exec()
+        finally:
+            dialog.deleteLater()
+            self.face.setFocus()
+
     def open_recorder(self):
         from studio.recorder import open_recorder
         self.release()
@@ -406,6 +421,9 @@ class Studio(QMainWindow):
         card_only=bool(m.legacy and storage_layout(m)[1])
         accessible=(card_only and not busy) if m.legacy else (not busy or running)
         self.explorer.setEnabled(ready and accessible)
+        supportsRingtones = m.engine in ('nokia3650', 'nokia7650', 'ngage', 'ngageqd')
+        self.ringtones.setVisible(supportsRingtones)
+        self.ringtones.setEnabled(supportsRingtones and (not busy or running))
         self.explorer.setToolTip('Stop the phone to open the card.' if card_only and running else '')
         self.start.setText('Stop' if playing else 'Start')
         self.start.setObjectName('stop' if playing else 'primary')

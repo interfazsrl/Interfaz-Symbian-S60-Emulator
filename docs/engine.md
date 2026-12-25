@@ -73,7 +73,9 @@ Use **Help > Check for updates** in a portable installation. Stop all phones and
 
 ## Sound
 
-Audio plays through the default host output. Check the phone profile, the volume in the Symbian app and the host volume mixer. Older DCT4 phones support keypad and system tones only. The 6630 and N70 audio DSP is not emulated.
+Audio plays through the default host output. Check the phone profile, the volume in the Symbian app and the host volume mixer. DCT4 phones play keypad tones and supported sequences of notes sent by the phone. The 6630 and N70 audio DSP is not emulated.
+
+On the 3650, 7650, N-Gage and N-Gage QD, open **Files > Ringtones**. Select a tone from the imported firmware or choose **Open file**, then press **Play**. The preview has its own volume control and plays up to 45 seconds of MIDI, RIFF MIDI, PCM WAV or RTTTL. MIDI instruments are synthesized on the PC. This preview works independently of Symbian Profiles. Full polyphonic playback inside Profiles remains unverified.
 
 ## Host camera
 

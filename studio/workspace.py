@@ -14,18 +14,16 @@ from .shortcuts import KeyboardDialog, defaults, load_map
 
 NOTES = """### What's new
 
-- Open **Resources** to monitor CPU, memory, graphics, audio and network activity. Save performance settings for each phone.
-- Under **Resources > Sensors**, follow the phone or adjust rotation and tilt manually. Changes preview live. Select **Apply** to save them.
-- Fixed automatic rotation and arrow keys on the N95 and N95 8GB, including when you switch between Closed, Keypad and Media. In Symbian, set **Display > Rotate screen** to **Automatic**.
-- Rotate individual regions in the skin editor.
+- Fixed virtual SIM startup on existing installations that reported exit status 125.
+- On the 3650, 7650, N-Gage and N-Gage QD, open **Files > Ringtones** to listen to supported ROM or local files.
+- The phone audio driver now plays multi-note tone sequences and handles stop requests.
+- Use **Files > File explorer** to browse the phone and **Help > Check for updates** to get new releases.
 
 ### Install or update
 
-Download **Interfaz-Symbian-S60-Emulator-0.3.0-win-x64.zip** and extract the entire archive.
+**New installation** — Extract the full Windows ZIP and run **Setup Engine.cmd**. ROMs are not included. Use **Import ROM** with the matching Nokia Phoenix firmware files.
 
-**New installation** — Run **Setup Engine.cmd** first. ROMs are not included. Download the matching Nokia Phoenix firmware files and use **Import ROM**.
-
-**Updating from 0.2.3** — Close the emulator and wait for the engine to stop. Back up your installation and keep your existing `.local` folder next to the new executable."""
+**Manual update** — Close the emulator and wait for the engine to stop. Back up your installation, replace the application files and keep your existing `.local` folder next to the executable."""
 
 
 class Workspace:

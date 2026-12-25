@@ -141,12 +141,32 @@ def _build_modem(stage, original, profile, root, run):
         source = _sym91_sim(source)
     copy.write_text(modern_operator.patch_driver(source, modem))
     shutil.copytree(original / 'gen', stage / 'gen')
-    target = '/work/' + str(stage.relative_to(root))
-    args = (f'--network=none -v {copy}:/work/{driver}:ro '
-            f'-e SYBORG_BASEPORT={baseport} -e SYBORG_DEVDIR={target}')
+    target = '/work/' + stage.relative_to(root).as_posix()
+
     def build(script):
-        run('env', 'CONTAINER_ARGS=' + args, 'scripts/in-container.sh',
-            '/work/' + str(script), profile['kernel'].get('variant', 'udeb'))
+        # Installed engine wrappers can already supply --network=none. Podman
+        # rejects two network modes, even when both specify "none". Supply the
+        # complete argument list here so old disks need no wrapper update.
+        command = [
+            'podman', 'run', '--rm', '--pull=never', '--network=none',
+            '--userns=keep-id', '--arch', '386', '--ulimit', 'nofile=4096:4096',
+            '-v', f'{root}:/work:z', '-w', '/work',
+            '-v', f'{copy}:/work/{driver.as_posix()}:ro',
+            '-e', 'HOME=/work/build/home', '-e', 'SYBORG_IN_CONTAINER=1',
+            '-e', f'SYBORG_BASEPORT={baseport}', '-e', f'SYBORG_DEVDIR={target}',
+            'localhost/qembian-legacy:squeeze-i386',
+            '/work/' + Path(script).as_posix(), profile['kernel'].get('variant', 'udeb'),
+        ]
+        try:
+            run(*command)
+        except sp.CalledProcessError as error:
+            if error.returncode != 125:
+                raise
+            raise RuntimeError(
+                'Podman could not start the virtual modem build (125). '
+                'Check the first Error: line in .local/last-error.txt. '
+                'To start offline, turn off Hardware > Internet (virtual SIM).'
+            ) from error
 
     if profile['_model'] == 'nokia-3250-rm38':
         from build3250 import standin_script

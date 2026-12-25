@@ -2,9 +2,11 @@
 from contextlib import chdir
 from io import StringIO
 from pathlib import Path
+import subprocess
 import sys
 from tempfile import TemporaryDirectory
 import threading
+import tomllib
 from unittest import TestCase
 from unittest.mock import Mock, patch
 
@@ -83,6 +85,58 @@ class AccessPointTests(TestCase):
         with patch.dict(sys.modules, studio_icons=Mock()):
             self.device.load.return_value = {'standins': [{'name': 'other'}]}
             self.assertIsNone(ap.access_rom('sphone', 'model', None))
+
+    def modem_build(self, run, engine):
+        project = Path(__file__).resolve().parents[1]
+        model = 'nokia-n93-rm55'
+        profile = tomllib.loads((project / 'guest' / model / 'model.toml').read_text(encoding='utf-8'))
+        profile['_model'] = model
+        driver = Path('src/standins/_shared/iscpeer.inl')
+        (engine / driver).parent.mkdir(parents=True)
+        (engine / driver).write_bytes((project / 'vendor/qembian' / driver).read_bytes())
+        original = engine / 'build/roms/rm55'
+        (original / 'gen').mkdir(parents=True)
+        stage = engine / 'build/instances/srm55/access/temporary'
+        stage.mkdir(parents=True)
+        ap._build_modem(stage, original, profile, engine, run)
+        return stage
+
+    def test_n93_modem_uses_one_offline_network_on_upgraded_engines(self):
+        for bundled_network in ('', '--network=none --ulimit nofile=4096:4096'):
+            with self.subTest(wrapper=bundled_network):
+                engine = self.home / ('installed engine' if bundled_network else 'clean engine')
+                wrapper = engine / 'scripts/in-container.sh'
+                wrapper.parent.mkdir(parents=True)
+                script = 'exec podman run --arch 386 ' + bundled_network + ' ${CONTAINER_ARGS:-}'
+                wrapper.write_text(script)
+                run = Mock()
+                stage = self.modem_build(run, engine)
+                run.assert_called_once()
+                arguments = run.call_args.args
+                self.assertEqual(arguments[:2], ('podman', 'run'))
+                networks = [arg for arg in arguments if arg.startswith('--network')]
+                self.assertEqual(networks, ['--network=none'])
+                self.assertIn('--pull=never', arguments)
+                self.assertIn('--userns=keep-id', arguments)
+                self.assertIn('nofile=4096:4096', arguments)
+                self.assertIn(f'{engine}:/work:z', arguments)
+                self.assertIn(f'{stage / "iscpeer.inl"}:/work/src/standins/_shared/iscpeer.inl:ro', arguments)
+                self.assertIn('SYBORG_IN_CONTAINER=1', arguments)
+                self.assertIn('SYBORG_BASEPORT=syborg', arguments)
+                self.assertIn('SYBORG_DEVDIR=/work/build/instances/srm55/access/temporary', arguments)
+                self.assertEqual(arguments[-3:], ('localhost/qembian-legacy:squeeze-i386',
+                                                  '/work/scripts/build-standins.sh', 'udeb'))
+                self.assertEqual(wrapper.read_text(), script)
+
+    def test_container_error_reports_offline_option_without_masking_compiler_failures(self):
+        failure = subprocess.CalledProcessError(125, ['podman', 'run'])
+        with self.assertRaisesRegex(RuntimeError, r'Podman.*125.*Internet') as caught:
+            self.modem_build(Mock(side_effect=failure), self.home / 'container')
+        self.assertIs(caught.exception.__cause__, failure)
+        compiler = subprocess.CalledProcessError(1, ['podman', 'run'])
+        with self.assertRaises(subprocess.CalledProcessError) as caught:
+            self.modem_build(Mock(side_effect=compiler), self.home / 'compiler')
+        self.assertIs(caught.exception, compiler)
 
     def test_3250_offline_display_cache_tracks_both_sources(self):
         model = 'nokia-3250-rm38@variant'

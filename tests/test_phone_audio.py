@@ -80,17 +80,122 @@ class ModemTones(TestCase):
             self.assertFalse(legacy_sound.render(invalid, guest.RATE))
         self.assertFalse(legacy_sound.render(b'', guest.RATE))
 
+    def _program(self, *notes):
+        pulses = b''.join(struct.pack('>BHB', 0x11, frequency, duration)
+                          for frequency, duration in notes)
+        body = b'\x00' + pulses + b'\x0b'
+        request = bytearray(self.ui[:30]) + body
+        struct.pack_into('<H', request, 4, len(request) - 6)
+        struct.pack_into('>HH', request, 26, len(body) + 6, len(body))
+        return bytes(request)
+
+    @staticmethod
+    def _record(request):
+        return struct.pack('>H', len(request)) + request.ljust(legacy_sound.MAX_REQUEST, b'\0')
+
+    def test_multi_note_stream_is_paced_and_keeps_all_notes(self):
+        notes = [(440, 2), (660, 1), (880, 3)] * 21
+        request = self._program(*notes)
+        self.assertGreater(len(request), 256)
+        expected = b''.join(legacy_sound.render(self._program(note), guest.RATE) for note in notes)
+        self.assertEqual(legacy_sound.render(request, guest.RATE), expected)
+        stream = legacy_sound.ToneStream(guest.RATE)
+        record = self._record(request)
+        stream.feed(record[:100])
+        self.assertFalse(stream.pull(10))
+        stream.feed(record[100:])
+        pcm = bytearray(stream.pull(10))
+        self.assertEqual(len(pcm), guest.RATE * 4 // 50)
+        self.assertFalse(stream.pull(10.001))
+        self.assertAlmostEqual(stream.timeout(10.001), 0.019)
+        for _ in range(63):
+            pcm.extend(stream.pull(stream.deadline))
+        self.assertEqual(pcm, expected)
+        self.assertFalse(stream.voices)
+
+    def test_stop_matches_sender_and_rejects_invalid_programs(self):
+        stream = legacy_sound.ToneStream(guest.RATE)
+        melody = self._program((440, 100), (880, 100))
+        stop = bytearray(self.ui[:10])
+        stop[9] = 4
+        stop[7] += 1
+        stream.feed(self._record(melody) + self._record(stop))
+        self.assertTrue(stream.pull(12))
+        stop[7] -= 1
+        stream.feed(self._record(stop))
+        self.assertFalse(stream.pull(12.02))
+        self.assertFalse(stream.voices)
+        for bad in (melody[:-1], melody[:-1] + b'\xff', self._program((19, 2)),
+                    self._program((440, 0)), self._program(*([(880, 255)] * 12)),
+                    self._program(*([(880, 1)] * 121)), melody[:35] + b'\x12' + melody[36:]):
+            self.assertFalse(legacy_sound.render(bad, guest.RATE))
+
+    def test_multiple_senders_stay_bounded_and_bad_frames_do_not_desync(self):
+        stream = legacy_sound.ToneStream(guest.RATE)
+        stream.feed(b'\xff\xff' + bytes(legacy_sound.MAX_REQUEST))
+        for sender in range(10):
+            request = bytearray(self.ui)
+            request[7] = sender
+            stream.feed(self._record(request))
+        self.assertEqual(len(stream.voices), legacy_sound.MAX_VOICES)
+        self.assertFalse(stream.buffer)
+        samples = memoryview(stream.pull(5)).cast('h')
+        single = memoryview(legacy_sound.render(self.ui, guest.RATE)).cast('h')
+        self.assertEqual(list(samples), [legacy_sound.MAX_VOICES * value for value in single])
+
+    def test_idle_fifo_continues_playback_until_stop(self):
+        sender = guest.PhoneSound()
+        sender.tones = legacy_sound.ToneStream(guest.RATE)
+        sender.header = False
+        melody = self._program((440, 2), (880, 7))
+        stop = bytearray(self.ui[:10])
+        stop[9] = 4
+        reads = [self._record(melody), self._record(stop)]
+        ready = iter((True, False, True))
+
+        def select_step(*args):
+            state = next(ready, None)
+            if state is None:
+                sender.done.set()
+            return ([1] if state else [], [], [])
+
+        with patch.object(guest.os, 'read', side_effect=reads), \
+                patch.object(guest.select, 'select', side_effect=select_step), \
+                patch.object(guest.time, 'monotonic', side_effect=[1, 1, 1, 1.02, 1.02, 1.03, 1.03]):
+            sender._read()
+        pcm = b''.join(packet[8:] for packet in sender.queue)
+        self.assertEqual(pcm, legacy_sound.render(melody, guest.RATE)[:guest.RATE * 4 // 25])
+        self.assertFalse(sender.tones.voices)
+
+    def test_keypad_and_melody_share_sender_and_respect_volume(self):
+        stream = legacy_sound.ToneStream(guest.RATE)
+        melody = self._program((440, 5), (660, 5))
+        stream.feed(self._record(self.dtmf) + self._record(melody))
+        first = stream.pull(1)
+        expected = [memoryview(legacy_sound.render(request, guest.RATE)).cast('h')
+                    for request in (self.dtmf, melody)]
+        mixed = list(memoryview(first).cast('h'))
+        self.assertEqual(mixed, [a + b for a, b in zip(*expected)][:len(mixed)])
+        quiet = bytearray(melody)
+        quiet[16] = 1
+        self.assertEqual(max(memoryview(legacy_sound.render(quiet, guest.RATE)).cast('h')), 650)
+        quiet[16] = 0
+        self.assertFalse(legacy_sound.render(quiet, guest.RATE))
+
     def test_modem_hook_uses_only_the_known_request_handler(self):
         root = Path(__file__).resolve().parents[1]
         source = (root / 'vendor/qembian/src/qemu-ngage/hw/arm/ngage_isi.c').read_text(encoding='utf-8')
         staged = legacy_sound.inject_tones(source)
         self.assertEqual(staged.count('IFZ_MODEM_TONES'), 1)
         self.assertIn('O_NONBLOCK', staged)
+        self.assertIn('b[9] == 0x04', staged)
+        self.assertIn(f'packet[{legacy_sound.RECORD_SIZE}]', staged)
         with self.assertRaises(RuntimeError):
             legacy_sound.inject_tones('unknown modem')
 
     def test_only_one_combined_engine_per_session(self):
         sound = Mock()
+        sound.sample_rate = guest.RATE
         sound.open_pipe.return_value = 'pipe'
         with patch.dict(os.environ, {}, clear=True), patch('guest.camera_engine.camera_engine') as build:
             build.return_value = 'offline'
@@ -103,7 +208,9 @@ class ModemTones(TestCase):
             build.assert_called_once()
             self.assertEqual(os.environ['NGAGE_QEMU'], 'offline')
             self.assertEqual(os.environ['IFZ_MODEM_TONES'], 'pipe')
-            sound.open_pipe.assert_called_with(legacy_sound.render)
+            stream = sound.open_pipe.call_args.args[0]
+            self.assertIsInstance(stream, legacy_sound.ToneStream)
+            self.assertEqual(stream.rate, guest.RATE)
             with self.assertRaises(ValueError):
                 legacy_sound.connect_tones(sound, Path('engine'), 'nokian70')
 

@@ -7,6 +7,7 @@ import struct
 import sys
 import tempfile
 import threading
+import time
 
 RATE = 44100
 FRAME = 4
@@ -17,6 +18,8 @@ FORMAT = struct.pack('<4sIHHIIHH4s', b'fmt ', 16, 1, 2, RATE, RATE*FRAME, FRAME,
 
 class PhoneSound:
     """Keep the phone's clock running even if the UI or SSH stalls."""
+    sample_rate = RATE
+
     def __init__(self):
         self.temp = None
         self.fd = None
@@ -81,22 +84,24 @@ class PhoneSound:
 
     def _read(self):
         healthy = True
-        requests = bytearray()
         while not self.done.is_set():
-            if not select.select([self.fd], [], [], 0.1)[0]:
-                continue
+            timeout = 0.1 if self.tones is None else self.tones.timeout(time.monotonic())
+            ready = select.select([self.fd], [], [], timeout)[0]
+            if self.done.is_set():
+                break
             try:
-                data = os.read(self.fd, CHUNK)
+                if ready:
+                    data = os.read(self.fd, CHUNK)
+                    if self.tones is not None:
+                        self.tones.feed(data)
+                    elif healthy:
+                        self.consume(data)
+                if self.tones is not None:
+                    block = self.tones.pull(time.monotonic())
+                    if block:
+                        self.consume(block)
             except BlockingIOError:
                 continue
-            try:
-                if self.tones is not None:
-                    requests.extend(data)
-                    while len(requests) >= 256:
-                        self.consume(self.tones(requests[1:1+requests[0]], RATE))
-                        del requests[:256]
-                elif healthy:
-                    self.consume(data)
             except ValueError as exc:
                 # Keep draining the FIFO even after a malformed header.
                 healthy = False

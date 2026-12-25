@@ -14,6 +14,8 @@ Run Symbian S60 on Windows with [Qembian](https://github.com/emgfc/qembian). Cho
 2. Download the matching Nokia firmware files used for flashing with Phoenix. ROMs are not included.
 3. Open **Interfaz Symbian S60 Emulator**, select a phone and choose **Import ROM** from the menu. Select the extracted files, confirm the import and click **Start**.
 
+**Updating from 0.3.0 or earlier?** Close the emulator, wait for the engine to stop and back up your installation. Extract the full Windows ZIP, replacing the application files. Keep the existing `.local` folder next to the executable. For future releases use **Help > Check for updates**.
+
 For a source checkout, follow [From source](docs/engine.md#from-source).
 
 Use **Add profile** below the phone list to enter a name and product code. Choose a similar phone to reuse its controls and firmware file mapping. Compatibility varies by model and firmware.
@@ -21,6 +23,8 @@ Use **Add profile** below the phone list to enter a name and product code. Choos
 Open **Resources** to monitor the phone, adjust performance or simulate motion. On the N95 and N95 8GB, set **Rotate screen** to **Automatic** in Symbian and choose **Sensors > Follow phone** in the emulator.
 
 Use **Files** to transfer files or install a package on multiple phones. Open **Game Profiler**, **Session Recorder** or **Developer Options** to test your app.
+
+Select a 3650, 7650, N-Gage or N-Gage QD and open **Files > Ringtones** to preview melodies from your imported firmware or a local file.
 
 Internet and Bluetooth are off by default. On supported phones, Symbian apps can start the host webcam automatically. Turn off **Hardware > Automatic camera access** to share it manually.
 
