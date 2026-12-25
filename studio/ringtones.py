@@ -163,9 +163,10 @@ class RingtoneDialog(QDialog):
         return item
 
     def choose(self):
-        self.stop()
+        if not self.loading:
+            self.stop()
         filename, _ = QFileDialog.getOpenFileName(
-            self, 'Open ringtone', '', 'Ringtones (*.mid *.midi *.rmi *.kar *.rtttl *.rtx *.wav)')
+            self, 'Open ringtone', '', 'Ringtones (*.mid *.midi *.rmi *.kar *.rng *.rtttl *.rtx *.wav)')
         if not filename:
             return
         path = Path(filename)

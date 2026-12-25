@@ -69,7 +69,7 @@ TOPICS = (
          'and check the volume in the app. First-edition phones and the 6600 support tone sequences. '
          'Playback is unavailable on the 6630 and N70.'),
         ('Preview ringtones', 'Select a 3650, 7650, N-Gage or N-Gage QD. Open Files > Ringtones, '
-         'select a ROM tone or open a MIDI, PCM WAV or RTTTL file and click Play. '
+         'select a ROM tone or open a MIDI, Nokia RNG, PCM WAV or RTTTL file and click Play. '
          'The preview volume is independent of Symbian Profiles.'),
         ('Rotate the view', 'Press Ctrl+R to turn right, Ctrl+Shift+R to turn left or Ctrl+0 to reset. '
          'Touch input and arrow keys follow the rotation.'),

@@ -112,7 +112,10 @@ def _supported(path, info):
         return True
     if header.startswith(b'MThd') or (header.startswith(b'RIFF') and header[8:12] == b'RMID'):
         return info.st_size <= _MIDI_LIMIT
-    # Some .rng files contain RTTTL. Binary Smart Messaging is not supported.
+    # Smart Messaging melodies start with the programming and sound commands.
+    if path.suffix.lower() == '.rng' and header.startswith((b'\x02\x4a\x3a', b'\x03\x4a\x44\x3a')):
+        return 8 <= info.st_size <= 4096
+    # Some files named .rng contain plain-text RTTTL.
     if path.suffix.lower() not in ('.rtx', '.rtttl', '.rng') or info.st_size > _TEXT_LIMIT:
         return False
     fields = _readFile(path, info, info.st_size).decode('utf-8-sig').lower().split(':', 2)

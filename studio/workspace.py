@@ -16,7 +16,7 @@ NOTES = """### What's new
 
 - Fixed virtual SIM startup on existing installations that reported exit status 125.
 - On the 3650, 7650, N-Gage and N-Gage QD, open **Files > Ringtones** to listen to supported ROM or local files.
-- The phone audio driver now plays multi-note tone sequences and handles stop requests.
+- The phone audio driver now plays Nokia RNG melodies and handles stop requests.
 - Use **Files > File explorer** to browse the phone and **Help > Check for updates** to get new releases.
 
 ### Install or update

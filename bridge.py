@@ -364,6 +364,9 @@ try:
         flash=HERE/'build/ngage/phones'/(name+'.flash');flash.parent.mkdir(parents=True,exist_ok=True)
         options=[] if model=='nokian70' else ['--debug','guest_errors','--catch','']
         if network:options.extend(network.options)
+        if sound.temp is not None:
+            from legacy_sound import audio_options
+            options = audio_options(HERE, model, sound, options)
         from studio_variants_legacy import legacy_options
         if card and 'NGAGE_QEMU' not in os.environ:
             # A failed optional audio/camera build must not leave the original

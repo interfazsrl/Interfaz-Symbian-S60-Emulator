@@ -3,6 +3,7 @@ from enum import Enum
 import os
 from pathlib import Path
 import struct
+import tempfile
 import threading
 import time
 from unittest import TestCase
@@ -52,6 +53,34 @@ class AudioPackets(TestCase):
 
 
 class ModemTones(TestCase):
+    def test_preview_control_preserves_offline_and_virtual_sim_tables(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            stock = root / 'src/qemu-ngage/isi-replies.txt'
+            stock.parent.mkdir(parents=True)
+            stock.write_text('reply 1F 04 06 0D 00\n')
+            virtualSim = root / 'mobile.txt'
+            virtualSim.write_text('reply 31 19 1A 01\nreply 0B 19 1A 12 34\n')
+            sound = Mock()
+            sound.temp.name = folder
+            for model in ('ngage', 'ngageqd', 'nokia7650', 'nokia3650'):
+                for source in (stock, virtualSim):
+                    options = ['--debug', 'guest_errors']
+                    if source == virtualSim:
+                        options.extend(['--isi', str(source)])
+                    original = source.read_text()
+                    result = legacy_sound.audio_options(root, model, sound, options)
+                    self.assertEqual(result.count('--isi'), 1)
+                    replies = Path(result[result.index('--isi') + 1]).read_text()
+                    self.assertTrue(replies.startswith(original))
+                    self.assertEqual(replies.count('reply 0B 19 '), 1)
+                    self.assertIn('reply E8 2A 2B', replies)
+                    self.assertIn('reply E8 20 21', replies)
+                    self.assertEqual(source.read_text(), original)
+            self.assertEqual(legacy_sound.audio_options(root, 'nokia6600', sound, []), [])
+            sound.temp = None
+            self.assertEqual(legacy_sound.audio_options(root, 'ngage', sound, []), [])
+
     ui = bytes.fromhex('00 00 00 1f 22 00 00 56 00 01 7f fd 19 01 50 f0 06 00 00 00 '
                        '00 00 00 01 02 00 00 0c 00 06 00 11 06 76 02 0b 00 00 00 00')
     dtmf = bytes.fromhex('00 00 00 1f 2a 00 00 56 00 01 7f fd 18 ff 00 40 06 00 00 31 '
@@ -92,6 +121,95 @@ class ModemTones(TestCase):
     @staticmethod
     def _record(request):
         return struct.pack('>H', len(request)) + request.ljust(legacy_sound.MAX_REQUEST, b'\0')
+
+    @staticmethod
+    def _song(*patterns, title=None, unicode=False):
+        """Generate synthetic Nokia Smart Messaging commands without a ROM."""
+        header = b'\x03\x4a\x44' if unicode else b'\x02\x4a'
+        bits = '0011101'  # Sound
+        if title is None:
+            bits += '010'
+        else:
+            width = 16 if unicode else 8
+            bits += '001' + f'{len(title):04b}' + ''.join(f'{ord(c):0{width}b}' for c in title)
+        bits += f'{len(patterns):08b}'
+        for number, loops, instructions in patterns:
+            bits += f'000{number:02b}{loops:04b}{len(instructions):08b}' + ''.join(instructions)
+        bits += '0' * (-len(bits) % 8)
+        return header + int(bits, 2).to_bytes(len(bits) // 8, 'big') + b'\x00'
+
+    def _song_request(self, song, sender=0x56):
+        request = bytearray(self.ui[:30]) + song
+        request[7] = sender
+        struct.pack_into('<H', request, 4, len(request) - 6)
+        struct.pack_into('>HH', request, 26, len(song) + 6, len(song))
+        return bytes(request)
+
+    def test_rtpl_basic_temporary_and_unicode_share_pcm_and_timing(self):
+        # At 125 bpm a quarter note is 480 ms. Play A4, pause, then A5.
+        pattern = (0, 0, ['10001110', '01101', '01000', '001101001000',
+                          '001000001000', '01001', '001101001000'])
+        song = self._song(pattern, title='Example')
+        request = self._song_request(song)
+        rate = 8000
+        pcm = legacy_sound.render_rng(song, rate)
+        beat = rate * 48 // 100
+        self.assertEqual(len(pcm), beat * 3 * 4)
+        self.assertEqual(legacy_sound.render(request, rate), pcm)
+        self.assertEqual(legacy_sound.render_rng(self._song(pattern), rate), pcm)
+        unicode_song = self._song(pattern, title='\u03b1', unicode=True)
+        self.assertEqual(legacy_sound.render_rng(unicode_song, rate), pcm)
+        samples = memoryview(pcm).cast('h')
+        self.assertEqual(samples[::2], samples[1::2])
+        left = samples[::2]
+        self.assertFalse(any(left[beat:2 * beat]))
+        for region, expected in ((left[:beat], 440), (left[2 * beat:], 880)):
+            cycles = sum(a < 0 <= b for a, b in zip(region, region[1:]))
+            self.assertAlmostEqual(cycles, expected * 0.48, delta=1)
+
+    def test_rtpl_pattern_reference_articulation_volume_and_triplets(self):
+        # 160 bpm, one dotted quarter, one double dotted quarter, one triplet.
+        pattern = (1, 1, ['10010000', '01110', '001101001001',
+                          '1010000', '001101001010', '1011111', '001101001011'])
+        song = self._song(pattern, (1, 0, []))
+        pcm = legacy_sound.render_rng(song, 8000)
+        expected = 0.375 * (1.5 + 1.75 + 2 / 3) * 3
+        self.assertEqual(len(pcm), round(expected * 8000) * 4)
+        left = memoryview(pcm).cast('h')[::2]
+        self.assertTrue(any(left[:2250]))
+        self.assertFalse(any(left[2250:9750]))  # Staccato gap and muted beat.
+        self.assertTrue(any(left[9750:10750]))
+        triplets = self._song((0, 0, ['10010001'] + ['001101010011'] * 27))
+        expected = 27 * 60 / 180 / 4 * (2 / 3)
+        self.assertEqual(len(legacy_sound.render_rng(triplets, 8000)), round(expected * 8000) * 4)
+
+    def test_rtpl_rejects_truncation_undefined_patterns_and_illegal_opcodes(self):
+        good = self._song((0, 0, ['001101001000']))
+        for data in (good[:3], good[:-1], good[:-3] + b'\x00', good + b'\x01', bytes(4097),
+                     self._song((1, 0, [])), self._song((0, 0, ['111'])),
+                     self._song((0, 0, ['001111101000'])), self._song((0, 0, ['01111'])),
+                     self._song((0, 15, ['01001']))):
+            self.assertFalse(legacy_sound.render_rng(data, 8000))
+        infinite = self._song((0, 15, ['001101001000']))
+        self.assertEqual(len(legacy_sound.render_rng(infinite, 8000)), 30 * 8000 * 4)
+
+    def test_rtpl_selection_replaces_preview_and_navigation_stops_it(self):
+        notes = self._song((0, 0, ['001101001000']))
+        stream = legacy_sound.ToneStream(8000)
+        stream.feed(self._record(self._song_request(notes, 0x4e)))
+        stream.feed(self._record(self._song_request(notes)))
+        self.assertEqual(len(stream.voices), 1)
+        stream.feed(self._record(self.ui))
+        for _ in range(6):
+            self.assertTrue(any(stream.pull(stream.deadline)))
+        stream.feed(self._record(self.ui))
+        self.assertEqual(stream.pull(stream.deadline), legacy_sound.render(self.ui, 8000))
+        self.assertFalse(stream.pull(stream.deadline))
+        stream.feed(self._record(self._song_request(notes)))
+        stop = bytearray(self.ui[:10])
+        stop[9] = 4
+        stream.feed(self._record(stop))
+        self.assertFalse(stream.pull(stream.deadline))
 
     def test_multi_note_stream_is_paced_and_keeps_all_notes(self):
         notes = [(440, 2), (660, 1), (880, 3)] * 21

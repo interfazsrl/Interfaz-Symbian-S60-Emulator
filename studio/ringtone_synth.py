@@ -425,11 +425,17 @@ def _renderWave(data, rate, limit):
 def render_ringtone(data: bytes, rate=44100, max_seconds=45) -> bytes:
     """Return bounded stereo signed 16-bit little-endian PCM for a phone preview.
 
-    Accept SMF 0/1, RIFF MIDI, PCM WAV and RTTTL. No device is opened or volume changed.
+    Accept SMF 0/1, RIFF MIDI, PCM WAV, Nokia RNG and RTTTL. Never open a device.
     """
     if type(rate) is not int or not 8000 <= rate <= 48000 or not 0 < max_seconds <= 60:
         raise ValueError('Unsupported ringtone preview settings.')
     limit = round(rate * max_seconds)
+    if data.startswith((b'\x02\x4a\x3a', b'\x03\x4a\x44\x3a')):
+        from guest.legacy_sound import render_rng
+        samples = render_rng(data, rate)
+        if not samples:
+            raise ValueError('Unsupported Nokia ringtone.')
+        return samples[:limit * 4]
     if data.startswith(b'RIFF') and data[8:12] == b'WAVE':
         return _renderWave(data, rate, limit)
     if not data or len(data) > MAX_FILE_BYTES:

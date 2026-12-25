@@ -34,6 +34,15 @@ def waveFile(samples, rate=8000, channels=1, width=1):
 
 
 class RingtoneTests(TestCase):
+    def testNokiaSmartMessagingPreview(self):
+        song = bytes.fromhex('024a3a515195cdd004000b20922c20c30c00')
+        pcm = render_ringtone(song)
+        self.assertEqual(len(pcm), 99224)
+        self.assertTrue(any(pcm))
+        self.assertEqual(render_ringtone(song, max_seconds=0.25), pcm[:44100])
+        with self.assertRaises(ValueError):
+            render_ringtone(song[:-1])
+
     def testSystemPulseMonoWavAtEightKilohertz(self):
         source = waveFile(bytes([128, 255, 128, 0]) * 200)
         rendered = render_ringtone(source)

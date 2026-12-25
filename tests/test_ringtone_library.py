@@ -88,12 +88,13 @@ class RingtoneLibraryTests(unittest.TestCase):
         self.assertEqual(len({entry['id'] for entry in tracks}), 3)
         self.assertEqual(library.response(*self.phone, tracks[0]['id']), MIDI.replace(b'\x3c', b'\x40'))
 
-    def test_supported_signatures_and_rejected_binary_rng(self):
+    def test_supported_signatures_and_rejected_invalid_rng(self):
         wrapped = b'RMIDdata' + struct.pack('<I', len(MIDI)) + MIDI
         riff = b'RIFF' + struct.pack('<I', len(wrapped)) + wrapped
         supported = {'A.mid': MIDI, 'B.midi': MIDI, 'C.kar': MIDI, 'D.rmi': riff,
                      'E.wav': makeWave(), 'F.rtx': RTTTL, 'G.rtttl': RTTTL,
-                     'H.rng': RTTTL, 'I.rng': MIDI, 'J.rng': riff, 'K.rng': makeWave()}
+                     'H.rng': RTTTL, 'I.rng': MIDI, 'J.rng': riff, 'K.rng': makeWave(),
+                     'L.rng': bytes.fromhex('024a3a515195cdd004000b20922c20c30c00')}
         for name, data in supported.items():
             write(self.rom / name, data)
         for name, data in [('Fake.mid', b'not MIDI'), ('Binary.rng', b'\x02\x55\x1f'),
