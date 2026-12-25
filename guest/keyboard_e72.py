@@ -1,4 +1,4 @@
-"""Add the E72 physical keyboard to the selected firmware overlay at boot."""
+"""Supply missing E71 and E72 keyboard mappings at boot."""
 
 import tempfile
 import tomllib
@@ -6,7 +6,7 @@ from pathlib import Path
 
 # The twelve dual-use letter keys use the existing 0..9, star and hash
 # entries. The RM-530 layout interprets those scan codes in the current mode.
-EXTRA = {
+E72_KEYS = {
     "f17": 0xEC,
     "f18": 0xE8,
     "f19": 0xE4,
@@ -24,37 +24,45 @@ EXTRA = {
     "comma": 0x79,
     "dot": 0x7A,
 }
-MARK = "# Interfaz RM-530 keyboard\n"
+# E71 keyguard expects EStdKeyRightFunc. The default PC map sends RightAlt.
+KEYBOARDS = {
+    "nokia-e71-rm346": ("RM-346", {"alt_r": 0x19}),
+    "nokia-e72-rm530": ("RM-530", E72_KEYS),
+}
 
 
-def extend(base):
+def extend(base, modelId="nokia-e72-rm530"):
+    boardCode, extraKeys = KEYBOARDS[modelId]
+    keyPrefix = boardCode.lower().replace("-", "")
     profile = tomllib.loads(base)
     assigned = {key for row in profile["keys"] for key in row.get("host", [])}
-    result = MARK + base.rstrip() + "\n"
-    for host, scan in EXTRA.items():
+    result = f"# Interfaz {boardCode} keyboard\n" + base.rstrip() + "\n"
+    for host, scan in extraKeys.items():
         if host not in assigned:
             result = result + (
-                f'\n[[keys]]\nkey = "rm530-{host}"\nlabel = "{host}"\n'
+                f'\n[[keys]]\nkey = "{keyPrefix}-{host}"\nlabel = "{host}"\n'
                 f'scancode = "0x{scan:02x}"\nhost = ["{host}"]\ngroup = "keyboard"\n'
             )
     return result
 
 
 def configure(model):
-    if model.partition("@")[0] != "nokia-e72-rm530":
+    modelId = model.partition("@")[0]
+    if modelId not in KEYBOARDS:
         return
     import device
 
     deviceProfile = device.load(model)
-    root = Path(device.MODELS) / "nokia-e72-rm530"
+    root = Path(device.MODELS) / modelId
     firmware = root / "firmware" / deviceProfile["_firmware"]
     destinationPath = firmware / "keymap.toml"
     if not (firmware / "firmware.toml").is_file() or destinationPath.is_symlink():
-        raise ValueError("Missing E72 firmware overlay.")
-    text = extend((root / "keymap.toml").read_text(encoding="utf-8"))
+        raise ValueError("Missing keyboard firmware overlay.")
+    text = extend((root / "keymap.toml").read_text(encoding="utf-8"), modelId)
     if destinationPath.exists():
         old = destinationPath.read_text(encoding="utf-8")
-        if not old.startswith(MARK) or old == text:
+        marker = text.partition("\n")[0] + "\n"
+        if not old.startswith(marker) or old == text:
             return
     with tempfile.NamedTemporaryFile(dir=firmware, delete=False) as out:
         out.write(text.encode())

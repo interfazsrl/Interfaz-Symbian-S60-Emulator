@@ -8,7 +8,7 @@ from unittest import TestCase
 from unittest.mock import Mock, call, patch
 
 from PySide6.QtCore import QSettings, Qt
-from PySide6.QtGui import QImage
+from PySide6.QtGui import QImage, QKeySequence
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QMessageBox
 
@@ -187,6 +187,50 @@ class TestShortcuts(TestCase):
         ]:
             QTest.keyClick(window.face, key)
             send.assert_called_with("key", qcode(window.phone, action), False)
+
+    def testE71UnlockFromKeyboardAndSkin(self):
+        self.select("RM-346")
+        self.app.processEvents()
+        face = self.window.face
+        send = self.running()
+        expected = [
+            call("key", "f5", True),
+            call("key", "f5", False),
+            call("key", "alt_r", True),
+            call("key", "alt_r", False),
+        ]
+        QTest.keyClick(face, Qt.Key_F5)
+        QTest.keyClick(face, Qt.Key_F1)
+        self.assertEqual(send.call_args_list, expected)
+        send.reset_mock()
+        for horizontal, vertical in ((165, 873), (144, 1366)):
+            position = face.local((horizontal / 937, vertical / 1678)).toPoint()
+            QTest.mouseClick(face, Qt.LeftButton, Qt.NoModifier, position)
+        self.assertEqual(send.call_args_list, expected)
+        self.assertFalse(face.down)
+
+    def testE71FunctionKeyCanBeReassignedWithoutChangingOtherPhones(self):
+        self.select("RM-346")
+        shortcutDialog = self.dialog()
+        shortcutDialog.search.setText("Fn")
+        self.assertFalse(shortcutDialog.rows["fn"].isHidden())
+        self.assertEqual(shortcutDialog.rows["fn"].text(1), "F1")
+        self.assign(shortcutDialog, "fn", Qt.Key_Insert)
+        shortcutDialog.save()
+        self.select("RM-530")
+        self.assertEqual(self.window.workspace.keys[Qt.Key_F1], "fn")
+        self.select("RM-320")
+        self.assertNotIn("fn", self.window.workspace.keys.values())
+        self.select("RM-346")
+        self.assertNotIn(Qt.Key_F1, self.window.workspace.keys)
+        self.assertEqual(self.window.workspace.keys[Qt.Key_Insert], "fn")
+        shortcuts = self.dialog(False)
+        shortcutName = QKeySequence(Qt.Key_Insert).toString(QKeySequence.NativeText)
+        self.assertEqual(shortcuts.rows["fn"].text(1), shortcutName)
+        shortcuts.close()
+        send = self.running()
+        QTest.keyClick(self.window.face, Qt.Key_Insert)
+        send.assert_called_with("key", qcode(self.window.phone, "fn"), False)
 
     def testHelpIncludesOnlyActiveRoutableKeysForEachPhone(self):
         window = self.window

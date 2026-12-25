@@ -551,7 +551,7 @@ class Runner(QThread):
                     for helper in ("mesa_runtime.py", "mesa_check.c"):
                         publishHelper(fileTransfer, ROOT / "guest" / helper, "engine/" + helper)
                     sendGraphics(fileTransfer)
-                if self.model.boardCode == "RM-530":
+                if self.model.boardCode in ("RM-346", "RM-530"):
                     publishHelper(
                         fileTransfer, ROOT / "guest/keyboard_e72.py", "engine/keyboard_e72.py"
                     )

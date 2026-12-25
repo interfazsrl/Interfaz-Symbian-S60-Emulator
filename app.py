@@ -50,6 +50,7 @@ from studio.variants import active as activeFirmware
 from studio.workspace import Workspace
 
 HOST = {
+    Qt.Key_F1: "fn",
     Qt.Key_Up: "up",
     Qt.Key_Down: "down",
     Qt.Key_Left: "left",
@@ -88,7 +89,6 @@ E72_HOST = {
     Qt.Key_Apostrophe: "apostrophe",
     Qt.Key_At: "at",
     Qt.Key_Exclam: "exclamation",
-    Qt.Key_F1: "fn",
     Qt.Key_F14: "sym",
 }
 ARROWS = ("up", "right", "down", "left")

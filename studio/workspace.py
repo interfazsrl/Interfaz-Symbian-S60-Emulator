@@ -27,11 +27,15 @@ from .shortcuts import KeyboardDialog, defaults, loadMap
 
 NOTES = """### What's new
 
+- Fixed keypad unlocking on Nokia E71. Press **Unlock** followed by **Fn** (F5, then F1 by default). You can reassign Fn in **Controls > Keyboard mapping**.
+- Fixed clipped folder names when creating or renaming folders in file dialogs.
 - Fixed silent MIDI previews in **Profiles > General > Personalise > Ringing tone** on S60 1st Edition. Stop scrolling to hear the selected ringtone. Tested on N-Gage QD and Nokia 3650.
 - Improved virtual operator name display on Nokia N70 and 6630.
 - **Developer Options > Offline ROM patches** is available on supported S60 3rd and 5th Edition profiles. The separate model-specific files are not included.
 
 ### Install or update
+
+**Already on 0.3.2?** Download the refreshed ZIP and follow the manual update steps below. The update checker only offers newer version numbers.
 
 **From 0.3.1** — Stop the phone and choose **Help > Check for updates**. Your existing engine and phone data are kept.
 

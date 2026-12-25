@@ -64,6 +64,10 @@ QFileDialog QAbstractItemView, QDialog QListView, QDialog QTreeView, QMenu {
   selection-background-color:#FF4800;selection-color:white;border:1px solid #dedbd6;
 }
 QFileDialog QTreeView::item, QFileDialog QListView::item {min-height:23px;}
+QFileDialog QAbstractItemView QLineEdit {
+    padding: 0 2px;
+    border-radius: 2px;
+}
 QFileDialog QAbstractItemView::item:selected, QMenu::item:selected {color:white;background:#FF4800;}
 QFileDialog QHeaderView, QHeaderView::section {color:#302d29;background:#f3f1ed;}
 QHeaderView::section {padding:5px;border:none;border-right:1px solid #dedbd6;border-bottom:1px solid #dedbd6;}

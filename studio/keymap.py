@@ -240,6 +240,8 @@ def _routes(engine: str, version: str) -> dict[str, str]:
                 host = switch.get(state, {}).get("host")
                 if host:
                     routes["media-" + state] = host[0]
+    if engine == "nokia-e71-rm346":
+        routes["fn"] = "alt_r"
     if engine == "nokia-e72-rm530":
         routes.update(_E72)
     if engine == "nokia-n93-rm55":

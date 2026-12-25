@@ -111,6 +111,10 @@ class LiveInstaller(TestCase):
                     with patch("studio.runner.publishHelper") as publish:
                         runner.upload(MagicMock())
                     uploads = [call.args[2] for call in publish.call_args_list]
+                    self.assertEqual(
+                        "engine/keyboard_e72.py" in uploads,
+                        phone.boardCode in ("RM-346", "RM-530"),
+                    )
                     for path in helpers:
                         self.assertEqual(uploads.count(path), int(not phone.legacy), path)
                     for path in sim:

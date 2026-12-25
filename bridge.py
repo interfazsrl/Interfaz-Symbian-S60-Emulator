@@ -610,7 +610,7 @@ try:
         else:
             requestedMemory = 0
         allocated = studio_memory.configure(name, model, requestedMemory)
-        if model.partition("@")[0] == "nokia-e72-rm530":
+        if model.partition("@")[0] in ("nokia-e71-rm346", "nokia-e72-rm530"):
             import keyboard_e72
 
             keyboard_e72.configure(model)

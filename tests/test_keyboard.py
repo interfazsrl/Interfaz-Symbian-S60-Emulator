@@ -1,14 +1,18 @@
+import sys
 import tomllib
 from itertools import combinations
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from types import SimpleNamespace
 from unittest import TestCase
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from PySide6.QtCore import QPointF, Qt
 from PySide6.QtGui import QImage, QImageReader, QPolygonF
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
 
-from guest.keyboard_e72 import extend
+from guest.keyboard_e72 import configure, extend
 from studio.canvas import Face
 from studio.devices import PHONES, ROOT, modelFolder
 from studio.keyboard import _LAYOUTS, keyboardTemplateFor
@@ -165,6 +169,31 @@ class KeyboardMaps(TestCase):
         self.assertEqual(qcode(E72, "f6"), "f6")
         self.assertEqual([qcode(E72, keyCode) for keyCode in "0123456789"], list("0123456789"))
         self.assertEqual([qcode(E71, keyCode) for keyCode in "rtyufghjvbnm"], list("rtyufghjvbnm"))
+
+    def testE71FunctionKeyUsesRightFuncOnImportedFirmware(self):
+        root = Path(self.enterContext(TemporaryDirectory()))
+        phone = root / E71.engine
+        version = "510.21.009-ifz-test"
+        firmware = phone / "firmware" / version
+        firmware.mkdir(parents=True)
+        (firmware / "firmware.toml").touch()
+        source = (modelFolder(E71.engine) / "keymap.toml").read_text(encoding="utf-8")
+        (phone / "keymap.toml").write_text(source, encoding="utf-8")
+        device = SimpleNamespace(MODELS=root, load=Mock(return_value={"_firmware": version}))
+        model = E71.engine + "@" + version
+        destination = firmware / "keymap.toml"
+        with patch.dict(sys.modules, device=device):
+            configure(model)
+            configure(model)
+            records = tomllib.loads(destination.read_text(encoding="utf-8"))["keys"]
+            original = tomllib.loads(source)["keys"]
+            self.assertEqual(records[:-1], original)
+            self.assertEqual(records[-1]["host"], [qcode(E71, "fn")])
+            self.assertEqual(records[-1]["scancode"], "0x19")
+            customMap = "# Custom keyboard\n" + source
+            destination.write_text(customMap, encoding="utf-8")
+            configure(model)
+            self.assertEqual(destination.read_text(encoding="utf-8"), customMap)
 
     def testE72RoutesReachRealSymbianScanCodes(self):
         source = (modelFolder(E72.engine) / "keymap.toml").read_text(encoding="utf-8")

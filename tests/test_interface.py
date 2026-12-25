@@ -8,7 +8,17 @@ from unittest.mock import patch
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QImage
 from PySide6.QtTest import QTest
-from PySide6.QtWidgets import QApplication, QLabel
+from PySide6.QtWidgets import (
+    QApplication,
+    QFileDialog,
+    QLabel,
+    QLineEdit,
+    QListView,
+    QStyle,
+    QStyleOptionFrame,
+    QToolButton,
+    QTreeView,
+)
 
 from app import Studio, applyStyle
 from studio import __version__, devices
@@ -48,6 +58,43 @@ class InterfaceTests(TestCase):
         self.engine.return_value = True
         self.window.state()
         self.assertNotIn("Setup Engine.cmd", self.window.info.text())
+
+    def testNewFolderNameFitsInsideFilePickerRow(self):
+        for mode, viewClass, viewName in (
+            (QFileDialog.Detail, QTreeView, "treeView"),
+            (QFileDialog.List, QListView, "listView"),
+        ):
+            with self.subTest(view=viewName):
+                folder = devices.DATA / viewName
+                folder.mkdir()
+                picker = QFileDialog(self.window, "Download to folder")
+                self.addCleanup(picker.close)
+                picker.setAttribute(Qt.WA_DontShowOnScreen)
+                picker.setOption(QFileDialog.DontUseNativeDialog)
+                picker.setFileMode(QFileDialog.Directory)
+                picker.setDirectory(str(folder))
+                picker.setViewMode(mode)
+                picker.show()
+                self.app.processEvents()
+                view = picker.findChild(viewClass, viewName)
+                picker.findChild(QToolButton, "newFolderButton").click()
+                for attempt in range(100):
+                    QTest.qWait(10)
+                    editor = view.findChild(QLineEdit)
+                    if editor and editor.isVisible():
+                        break
+                self.assertIsNotNone(editor)
+                self.assertTrue(editor.isVisible())
+                option = QStyleOptionFrame()
+                editor.initStyleOption(option)
+                contents = editor.style().subElementRect(QStyle.SE_LineEditContents, option, editor)
+                self.assertGreaterEqual(contents.height(), editor.fontMetrics().height())
+                editor.selectAll()
+                QTest.keyClicks(editor, "Game assets")
+                QTest.keyClick(editor, Qt.Key_Return)
+                self.app.processEvents()
+                self.assertTrue((folder / "Game assets").is_dir())
+                picker.close()
 
     def testPhoneMenuAndAbout(self):
         window = self.window
