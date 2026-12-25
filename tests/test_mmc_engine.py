@@ -27,96 +27,158 @@ STUBS = r"""
 #include <stdlib.h>
 #include <string.h>
 #include <errno.h>
-typedef int MemoryRegion, qemu_irq, Error;
+
+typedef int MemoryRegion;
+typedef int qemu_irq;
+typedef int Error;
 typedef uint64_t hwaddr;
 #define ssize_t int
-#define MIN(a,b) ((a) < (b) ? (a) : (b))
+
+static uint64_t MIN(uint64_t left, uint64_t right)
+{
+    if (left < right)
+    {
+        return left;
+    }
+    return right;
+}
+
 #define qemu_set_irq(...) ((void)0)
 #define qemu_log_mask(...) ((void)0)
-#define CHECK(expr) do { if (!(expr)) { fprintf(stderr, "%d: %s\n", __LINE__, #expr); exit(1); } } while (0)
-static uint8_t card[8 * 512], ram[512];
-#define pread(fd,p,n,at) (memcpy(p, card+(at), n), (n))
-#define pwrite(fd,p,n,at) (memcpy(card+(at), p, n), (n))
-#define address_space_access_valid(as,addr,n,...) ((addr)+(n) <= sizeof(ram))
-#define address_space_read(as,addr,attrs,p,n) memcpy(p, ram+(addr), n)
-#define address_space_write(as,addr,attrs,p,n) memcpy(ram+(addr), p, n)
-static uint32_t ldl_le_p(const uint8_t *p) { uint32_t v; memcpy(&v, p, 4); return v; }
-static void stl_le_p(uint8_t *p, uint32_t v) { memcpy(p, &v, 4); }
-#define ldl_be_p(p) ldl_le_p(p)
+#define CHECK(expression)                                                                          \
+    do                                                                                             \
+    {                                                                                              \
+        if (!(expression))                                                                         \
+        {                                                                                          \
+            fprintf(stderr, "%d: %s\n", __LINE__, #expression);                                    \
+            exit(1);                                                                               \
+        }                                                                                          \
+    } while (0)
+
+static uint8_t cardStorage[8 * 512];
+static uint8_t systemMemory[512];
+
+#define pread(fileDescriptor, destination, byteCount, offset)                                      \
+    (memcpy(destination, cardStorage + (offset), byteCount), (byteCount))
+#define pwrite(fileDescriptor, source, byteCount, offset)                                          \
+    (memcpy(cardStorage + (offset), source, byteCount), (byteCount))
+#define address_space_access_valid(addressSpace, address, byteCount, ...)                          \
+    ((address) + (byteCount) <= sizeof(systemMemory))
+#define address_space_read(addressSpace, address, attributes, buffer, byteCount)                   \
+    memcpy(buffer, systemMemory + (address), byteCount)
+#define address_space_write(addressSpace, address, attributes, buffer, byteCount)                  \
+    memcpy(systemMemory + (address), buffer, byteCount)
+
+static uint32_t ldl_le_p(const uint8_t* buffer)
+{
+    uint32_t value;
+    memcpy(&value, buffer, 4);
+    return value;
+}
+
+static void stl_le_p(uint8_t* buffer, uint32_t value)
+{
+    memcpy(buffer, &value, 4);
+}
+
+#define ldl_be_p(buffer) ldl_le_p(buffer)
 """
 
 TRANSFERS = r"""
-static NgageMmc s;
-static void command(unsigned cmd, unsigned sector, unsigned go)
+static NgageMmc controller;
+
+static void sendCommand(unsigned commandNumber, unsigned sectorNumber, unsigned controlFlags)
 {
-    mmc_write(&s, 0x1c, cmd, 4);
-    mmc_write(&s, 0x20, sector * MMC_BLK, 4);
-    mmc_write(&s, 0x04, go, 4);
+    mmc_write(&controller, 0x1c, commandNumber, 4);
+    mmc_write(&controller, 0x20, sectorNumber * MMC_BLK, 4);
+    mmc_write(&controller, 0x04, controlFlags, 4);
 }
 
-static void move_block(bool write, unsigned bytes, uint8_t fill, bool response)
+static void transferBlock(bool writeToCard, unsigned byteCount, uint8_t expectedByte,
+                          bool expectResponse)
 {
-    const uint32_t fifo = 0x10120624;
-    memset(ram, write ? fill : 0, sizeof(ram));
-    dma_write(&s, 0x14, write ? 0 : fifo, 4);
-    dma_write(&s, 0x20, write ? fifo : 0, 4);
-    dma_write(&s, 0x2c, bytes - 1, 4);
-    dma_write(&s, 0x08, 2, 4);
-    CHECK(dma_read(&s, 0x08, 4) == 0);
-    dma_write(&s, 0x08, 0, 4);
-    CHECK(mmc_read(&s, 0x18, 4) == (response ? 0x100 : 0));
-    if (response) {
-        CHECK(mmc_read(&s, 0x20, 4) == 0x900);
-        CHECK(mmc_read(&s, 0x18, 4) == 0);
+    const uint32_t fifoAddress = 0x10120624;
+    if (writeToCard)
+    {
+        memset(systemMemory, expectedByte, sizeof(systemMemory));
+        dma_write(&controller, 0x14, 0, 4);
+        dma_write(&controller, 0x20, fifoAddress, 4);
     }
-    if (!write) {
-        for (unsigned i = 0; i < bytes; ++i) CHECK(ram[i] == fill);
+    else
+    {
+        memset(systemMemory, 0, sizeof(systemMemory));
+        dma_write(&controller, 0x14, fifoAddress, 4);
+        dma_write(&controller, 0x20, 0, 4);
+    }
+    dma_write(&controller, 0x2c, byteCount - 1, 4);
+    dma_write(&controller, 0x08, 2, 4);
+    CHECK(dma_read(&controller, 0x08, 4) == 0);
+    dma_write(&controller, 0x08, 0, 4);
+
+    uint32_t expectedStatus = 0;
+    if (expectResponse)
+    {
+        expectedStatus = 0x100;
+    }
+    CHECK(mmc_read(&controller, 0x18, 4) == expectedStatus);
+    if (expectResponse)
+    {
+        CHECK(mmc_read(&controller, 0x20, 4) == 0x900);
+        CHECK(mmc_read(&controller, 0x18, 4) == 0);
+    }
+    if (!writeToCard)
+    {
+        for (unsigned byteIndex = 0; byteIndex < byteCount; byteIndex = byteIndex + 1)
+        {
+            CHECK(systemMemory[byteIndex] == expectedByte);
+        }
     }
 }
 
 int main(void)
 {
-    s.size = sizeof(card);
-    mmc_write(&s, 0x08, MMC_BLK, 4);
+    controller.size = sizeof(cardStorage);
+    mmc_write(&controller, 0x08, MMC_BLK, 4);
 
     /* 6600 File manager reads the MBR, then updates a directory using GO 15. */
-    command(17, 0, 0x21);
-    move_block(false, 512, 0, true);
-    command(24, 6, 0x15);
-    move_block(true, 512, 66, true);
-    command(24, 1, 0x15);
-    move_block(true, 512, 11, true);
+    sendCommand(17, 0, 0x21);
+    transferBlock(false, 512, 0, true);
+    sendCommand(24, 6, 0x15);
+    transferBlock(true, 512, 66, true);
+    sendCommand(24, 1, 0x15);
+    transferBlock(true, 512, 11, true);
 
     /* The first CMD25 needs R1. A GO-only middle block must not repeat it. */
-    command(25, 2, 0x15);
-    move_block(true, 512, 22, true);
-    mmc_write(&s, 0x04, 0x15, 4);
-    move_block(true, 512, 33, false);
-    command(12, 0, 0x19);
-    move_block(true, 512, 44, true);
-    CHECK(!s.writing && !s.multi);
+    sendCommand(25, 2, 0x15);
+    transferBlock(true, 512, 22, true);
+    mmc_write(&controller, 0x04, 0x15, 4);
+    transferBlock(true, 512, 33, false);
+    sendCommand(12, 0, 0x19);
+    transferBlock(true, 512, 44, true);
+    CHECK(!controller.writing && !controller.multi);
 
     /* A fresh command replacing a partial CMD25 has a new byte address. */
-    command(25, 0, 0x15);
-    move_block(true, 256, 99, true);
-    command(25, 5, 0x15);
-    move_block(true, 512, 55, true);
-    mmc_write(&s, 0x04, 0x15, 4);
-    move_block(true, 256, 99, false);
-    mmc_write(&s, 0x04, 2, 4);  /* abort */
-    command(24, 7, 0x11);     /* conventional phase zero */
-    move_block(true, 512, 77, true);
+    sendCommand(25, 0, 0x15);
+    transferBlock(true, 256, 99, true);
+    sendCommand(25, 5, 0x15);
+    transferBlock(true, 512, 55, true);
+    mmc_write(&controller, 0x04, 0x15, 4);
+    transferBlock(true, 256, 99, false);
+    mmc_write(&controller, 0x04, 2, 4); /* abort */
+    sendCommand(24, 7, 0x11);           /* conventional phase zero */
+    transferBlock(true, 512, 77, true);
 
     /* Check every byte after the abort, including neighboring sectors. */
-    command(18, 0, 0x21);
-    move_block(false, 512, 0, true);
-    for (unsigned i = 1; i < 7; ++i) {
-        mmc_write(&s, 0x04, 0x25, 4);
-        move_block(false, 512, 11 * i, false);
+    sendCommand(18, 0, 0x21);
+    transferBlock(false, 512, 0, true);
+    for (unsigned sectorIndex = 1; sectorIndex < 7; sectorIndex = sectorIndex + 1)
+    {
+        mmc_write(&controller, 0x04, 0x25, 4);
+        transferBlock(false, 512, 11 * sectorIndex, false);
     }
-    command(12, 0, 0x29);
-    move_block(false, 512, 77, true);
-    CHECK(!s.reading && !s.multi);
+    sendCommand(12, 0, 0x29);
+    transferBlock(false, 512, 77, true);
+    CHECK(!controller.reading && !controller.multi);
     return 0;
 }
 """

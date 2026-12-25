@@ -88,8 +88,10 @@ class N93ExtractTests(TestCase):
     def testN93DisplayHasAnIndependentCoverDriver(self):
         source = (TOOLS.parent / "src/standins/d_display/d_display.cpp").read_text(encoding="utf-8")
         result = build93._displaySource(source)
-        self.assertIn("iScreen == 1 ? &CoverRotation : &Rotation", result)
-        self.assertIn("CoverRotation = orientation;", result)
+        self.assertIn("if (iScreen == 1)", result)
+        self.assertIn("ThreadRawWrite(client, a1, &coverRotation, sizeof(TInt))", result)
+        self.assertIn("ThreadRawWrite(client, a1, &Rotation, sizeof(TInt))", result)
+        self.assertIn("coverRotation = orientation;", result)
         self.assertEqual(result.count("SetFbOrientation();"), source.count("SetFbOrientation();"))
         with self.assertRaises(ValueError):
             build93._displaySource(result)

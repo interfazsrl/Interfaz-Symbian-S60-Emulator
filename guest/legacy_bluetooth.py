@@ -90,8 +90,15 @@ static void ifz_write(void *opaque);
 static void ifz_watch(NgageLprf *controller)
 {
     if (ifz_fd >= 0) {
-        qemu_set_fd_handler(ifz_fd, controller->rx_count < LPRF_RXQ ? ifz_read : NULL,
-                            pendingBytes ? ifz_write : NULL, controller);
+        void (*readHandler)(void *) = NULL;
+        void (*writeHandler)(void *) = NULL;
+        if (controller->rx_count < LPRF_RXQ) {
+            readHandler = ifz_read;
+        }
+        if (pendingBytes > 0) {
+            writeHandler = ifz_write;
+        }
+        qemu_set_fd_handler(ifz_fd, readHandler, writeHandler, controller);
     }
 }
 
@@ -145,7 +152,7 @@ static void ifz_write(void *opaque)
         ifz_disconnect(controller);
         return;
     }
-    pendingBytes -= bytesSent;
+    pendingBytes = pendingBytes - bytesSent;
     memmove(transmitBuffer, transmitBuffer + bytesSent, pendingBytes);
     ifz_watch(controller);
 }
@@ -160,9 +167,10 @@ static bool ifz_send(NgageLprf *controller, const uint8_t *packet, unsigned pack
         ifz_disconnect(controller);
         return false;
     }
-    transmitBuffer[pendingBytes++] = packet[0];
+    transmitBuffer[pendingBytes] = packet[0];
+    pendingBytes = pendingBytes + 1;
     memcpy(transmitBuffer + pendingBytes, packet + 2, packetLength - 2);
-    pendingBytes += packetLength - 2;
+    pendingBytes = pendingBytes + (packetLength - 2);
     ifz_write(controller);
     return ifz_fd >= 0;
 }
@@ -176,14 +184,22 @@ static void ifz_read(void *opaque)
         if (receivedBytes) {
             switch (receiveBuffer[0]) {
                 case H4_EVENT:
-                    expectedLength = 3 + (receivedBytes >= 3 ? receiveBuffer[2] : 0);
+                    expectedLength = 3;
+                    if (receivedBytes >= 3) {
+                        expectedLength = expectedLength + receiveBuffer[2];
+                    }
                     break;
                 case H4_ACL:
-                    expectedLength =
-                        5 + (receivedBytes >= 5 ? receiveBuffer[3] + 256 * receiveBuffer[4] : 0);
+                    expectedLength = 5;
+                    if (receivedBytes >= 5) {
+                        expectedLength = expectedLength + receiveBuffer[3] + 256 * receiveBuffer[4];
+                    }
                     break;
                 case 3:
-                    expectedLength = 4 + (receivedBytes >= 4 ? receiveBuffer[3] : 0);
+                    expectedLength = 4;
+                    if (receivedBytes >= 4) {
+                        expectedLength = expectedLength + receiveBuffer[3];
+                    }
                     break;
                 default:
                     ifz_disconnect(controller);
@@ -211,7 +227,7 @@ static void ifz_read(void *opaque)
             ifz_disconnect(controller);
             return;
         }
-        receivedBytes += bytesRead;
+        receivedBytes = receivedBytes + bytesRead;
     }
     /* Stop reading until the guest makes room for another event or ACL. */
     ifz_watch(controller);
@@ -239,7 +255,7 @@ def patchLprf(source):
         ),
         (
             "s->rx_count--;",
-            "s->rx_count--;\n            if (s->rx_count == LPRF_RXQ - 1) {\n                ifz_watch(s);\n            }",
+            "s->rx_count = s->rx_count - 1;\n            if (s->rx_count == LPRF_RXQ - 1) {\n                ifz_watch(s);\n            }",
         ),
     ]
     for token, code in hooks:

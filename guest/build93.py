@@ -15,26 +15,34 @@ def _displaySource(source):
     """Keep the cover rotation independent of the primary Syborg framebuffer."""
     hook = "case 10:\t\t// the screen this channel serves"
     rotation = "static TUint Rotation = 0;"
-    read = "Kern::ThreadRawWrite(client, a1, &Rotation, sizeof(TInt))"
+    read = "return Kern::ThreadRawWrite(client, a1, &Rotation, sizeof(TInt));"
+    if "static TUint coverRotation" in source:
+        raise ValueError("The N93 cover driver is already installed.")
     if any(source.count(marker) != 1 for marker in (hook, rotation, read)):
         raise ValueError("Unexpected Qembian display driver version.")
-    source = source.replace(rotation, "static TUint Rotation = 0, CoverRotation = 0;")
+    source = source.replace(rotation, "static TUint Rotation = 0;\nstatic TUint coverRotation = 0;")
     source = source.replace(
-        read, read.replace("&Rotation", "iScreen == 1 ? &CoverRotation : &Rotation")
+        read,
+        """if (iScreen == 1)
+            {
+                return Kern::ThreadRawWrite(client, a1, &coverRotation, sizeof(TInt));
+            }
+            return Kern::ThreadRawWrite(client, a1, &Rotation, sizeof(TInt));""",
     )
     return source.replace(
         hook,
         """case ~0x8003:
             if (iScreen == 1) {
                 TUint32 orientation = 0;
-                TInt readResult = a2
-                    ? Kern::ThreadRawRead(client, a2, &orientation, sizeof(orientation))
-                    : KErrArgument;
+                TInt readResult = KErrArgument;
+                if (a2) {
+                    readResult = Kern::ThreadRawRead(client, a2, &orientation, sizeof(orientation));
+                }
                 if (readResult == KErrNone && orientation != 0 && orientation != 2) {
                     readResult = KErrNotSupported;
                 }
                 if (readResult == KErrNone) {
-                    CoverRotation = orientation;
+                    coverRotation = orientation;
                 }
                 TRequestStatus* status = (TRequestStatus*)a1;
                 Kern::RequestComplete(status, readResult);

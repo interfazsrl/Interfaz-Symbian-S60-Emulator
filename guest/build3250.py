@@ -33,14 +33,18 @@ def _playbackWindows(source):
         hook,
         """const TUint32 offset = w[0] - 0x10000000u;
             if (offset >= KWritableSize || w[1] > KWritableSize - offset)
+            {
                 return KErrArgument;
+            }
             p = WritableBuffer(aClient);
             if (p)
-                {
+            {
                 p = (const TUint8*)p + offset;
                 if ((offset % 0x20000) == 0 && w[1] && w[1] <= 0x20000)
+                {
                     BindSlot(offset / 0x20000, offset, w[1]);
-                }""",
+                }
+            }""",
     )
 
 
@@ -116,10 +120,10 @@ def standinScript():
         custom = custom.replace(
             "if (aReq == 0)",
             """if (aReq == 2)
-        {
+    {
         const TUint8 mode = 1; // MTC_NORMAL
         return Kern::ThreadRawWrite(aClient, (TAny*)aArgs[0], &mode, sizeof(mode));
-        }
+    }
     if (aReq == 0)""",
         )
         custom = custom.replace("TInt aFn, TAny*, TAny* a2", "TInt aFn, TAny* a1, TAny* a2")
@@ -129,10 +133,10 @@ def standinScript():
         return KErrNone;
     }
     if (aFn == 5)
-        {
+    {
         const TInt reset = 0;
         return Kern::ThreadRawWrite(aClient, a1, &reset, sizeof(reset));
-        }
+    }
     if (aFn != KFlashTypeEntry""",
         )
         (staged.parent / "custom.cpp").write_text(custom)

@@ -42,16 +42,17 @@ def fastNand(header):
     return replaceOnce(
         header,
         header[start:end],
-        """    uint32_t base = ((*idx)++ * 8u) & 0xfff;
+        """    uint32_t byteAddress = (*idx * 8u) & 0xfff;
+    *idx = *idx + 1;
 
     if (b == 0 || b == 0xff) {
         return;
     }
-    for (unsigned bit = 0; bit < 8; bit++) {
+    for (unsigned bit = 0; bit < 8; bit = bit + 1) {
         if (b & (1u << bit)) {
-            uint16_t address = base | bit;
-            *lo ^= address;
-            *hi ^= address ^ 0xfff;
+            uint16_t address = byteAddress | bit;
+            *lo = *lo ^ address;
+            *hi = *hi ^ address ^ 0xfff;
         }
     }""",
     )
@@ -60,6 +61,7 @@ def fastNand(header):
 def fastLcd(header):
     # The N70's 64 MiB SDRAM bank is fixed by the bootstrap (nokia9500.c).
     # Preserve the individual reads for device registers and indexed pixels.
+    # The unmodified remainder of this upstream loop uses e and b directly.
     return replaceOnce(
         header,
         """        for (unsigned e = 0; e < en; e++) {
@@ -75,7 +77,7 @@ def fastLcd(header):
         if (batch) {
             l->mem_read(l, src, row, bytes);
         }
-        for (unsigned e = 0; e < en; e++) {
+        for (unsigned e = 0; e < en; e = e + 1) {
             uint8_t single[4] = { 0 };
             const uint8_t *b = single;
 

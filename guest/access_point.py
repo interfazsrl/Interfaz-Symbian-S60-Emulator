@@ -72,13 +72,15 @@ def iscDriver(source):
         hook,
         """\tcase 6: // RIscApi::DataReceive
         if (ReadArgs(a1, w, 3) != KErrNone || !w[0] || !w[1])
+        {
             return KErrArgument;
+        }
         if (iDataRxStatus)
-            {
+        {
             TRequestStatus* status = (TRequestStatus*)w[0];
             Kern::RequestComplete(iClient, status, KErrInUse);
             return KErrNone;
-            }
+        }
         iDataRxStatus = (TRequestStatus*)w[0];
         iDataRxBuf = (TAny*)w[1];
         iDataRxNeeded = (TAny*)w[2];
@@ -86,23 +88,25 @@ def iscDriver(source):
         return KErrNone;
     case 18: // RIscApi::DataSend
         if (ReadArgs(a1, w, 1) != KErrNone || !w[0])
+        {
             return KErrArgument;
+        }
         SendData((TAny*)w[0]);
         return KErrNone;
     case 34: // RIscApi::DataReceiveCancel
         if (iDataRxStatus)
-            {
+        {
             Kern::RequestComplete(iClient, iDataRxStatus, KErrCancel);
             iDataRxStatus = NULL;
-            }
+        }
         return KErrNone;
     case 36: // RIscApi::NotifyFlowControlStatusCancel
         // DATAPORT waits for this completion before it can reopen the pipe.
         if (iFlowStatus)
-            {
+        {
             Kern::RequestComplete(iClient, iFlowStatus, KErrCancel);
             iFlowStatus = NULL;
-            }
+        }
         return KErrNone;
 """
         + hook,
@@ -112,7 +116,9 @@ def iscDriver(source):
         """        // Older BB5 firmware uses the local object number with device 0.
         // Identify the local PEP on PIPE_CREATE so the modem binds incoming IP.
         if (m.Length() >= 20 && m[3] == 0xd9 && m[9] == 0 && m[12] == 0 && m[18] == 4)
+        {
             m[12] = 0x6c;
+        }
 """
         + send,
     )
@@ -130,16 +136,18 @@ def _sym91Sim(source):
         // The Symbian 9.1 TSY reads past the two-byte SMSP status (USER 21).
         if (iChannel == 7 && q.iLen == 12 && q.iData[3] == 9 &&
             q.iData[9] == 0xbd && q.iData[11] == 0x24)
-            {
+        {
             memset(q.iData + 12, 0, 40);
             q.iLen = 52;
             q.iData[4] = q.iLen - 6;
-            }
+        }
         // The 9.1 TSY cannot parse an empty successful display list (USER 21).
         // The virtual SIM has an SPN but no optional SPDI record.
         if (iChannel == 7 && q.iLen == 100 && q.iData[3] == 9 &&
             q.iData[9] == 0x22 && q.iData[10] == 1 && q.iData[11] == 1)
+        {
             q.iData[11] = 0x24; // SIM data not available
+        }
 """,
     )
 

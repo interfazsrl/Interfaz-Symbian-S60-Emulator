@@ -171,7 +171,9 @@ engineReady = machine.ready() and all(
     (machine.QEMU_DIRECTORY / programName).is_file()
     for programName in machine.QEMU_PROGRAMS
 )
-sys.exit(0 if engineReady else 12)
+if engineReady:
+    sys.exit(0)
+sys.exit(12)
 """
     result = subprocess.run(
         command + ["-c", probe], cwd=root, timeout=60, creationflags=subprocess.CREATE_NO_WINDOW

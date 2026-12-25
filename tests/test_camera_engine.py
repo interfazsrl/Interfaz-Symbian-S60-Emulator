@@ -40,43 +40,54 @@ PROGRAM = r"""
 #include "camera.c"
 #include <assert.h>
 
-int main(int argc, char **argv)
+int main(int argumentCount, char** arguments)
 {
-    static NgageCam cam;
-    static uint8_t dst[640 * 482 * 2 + 1];
-    unsigned size = 160 * 120 * 2;
-    uint8_t rgb[3], b[3];
+    static NgageCam camera;
+    static uint8_t frameBuffer[640 * 482 * 2 + 1];
+    unsigned frameSize = 160 * 120 * 2;
+    uint8_t firstPixel[3];
+    uint8_t secondPixel[3];
 
-    ngage_cam_init(&cam);
-    cam.ccp[CAM_CCP_CTRL / 4] = 6;
-    dst[size] = 42;
-    assert(ngage_cam_fill(&cam, dst, size) == size && dst[size] == 42);
-    if (argc == 1) {
-        assert(!cameraFrameAvailable && dst[0] == 0 && dst[1] == 0);
+    ngage_cam_init(&camera);
+    camera.ccp[CAM_CCP_CTRL / 4] = 6;
+    frameBuffer[frameSize] = 42;
+    assert(ngage_cam_fill(&camera, frameBuffer, frameSize) == frameSize &&
+           frameBuffer[frameSize] == 42);
+    if (argumentCount == 1)
+    {
+        assert(!cameraFrameAvailable && frameBuffer[0] == 0 && frameBuffer[1] == 0);
         return 0;
     }
+
     assert(cameraFrameAvailable);
-    assert(dst[0] == 0 && dst[1] == 15);              /* red top-left */
-    assert(dst[size-2] == 15 && dst[size-1] == 0);    /* blue bottom-right */
-    cam.ccp[CAM_CCP_CTRL / 4] = 0;
-    size = 176 * 132 * 2;  /* N70 viewfinder */
-    dst[size] = 42;
-    assert(ngage_cam_fill(&cam, dst, size) == size && dst[size] == 42);
-    ngage_cam_yuv_to_rgb(dst, rgb, b);
-    assert(rgb[0] >= 253 && rgb[1] < 4 && rgb[2] < 4);
-    cam.reg16 = true;
-    cam.regs[CAM_REG_JPEG] = 6;                       /* 3650 compressed still */
-    size = 640 * 482 * 2;
-    dst[size] = 42;
-    assert(ngage_cam_fill(&cam, dst, size) == size && dst[size] == 42);
-    assert(dst[3] == 0xff && dst[2] == 0xd8);
-    dst[17] = 42;
-    assert(ngage_cam_fill(&cam, dst, 17) == 17 && dst[17] == 42);
-    assert(dst[3] == 0 && dst[2] == 0);               /* no partial JPEG */
+    assert(frameBuffer[0] == 0 && frameBuffer[1] == 15); /* red top-left */
+    assert(frameBuffer[frameSize - 2] == 15 &&
+           frameBuffer[frameSize - 1] == 0); /* blue bottom-right */
+
+    camera.ccp[CAM_CCP_CTRL / 4] = 0;
+    frameSize = 176 * 132 * 2; /* N70 viewfinder */
+    frameBuffer[frameSize] = 42;
+    assert(ngage_cam_fill(&camera, frameBuffer, frameSize) == frameSize &&
+           frameBuffer[frameSize] == 42);
+    ngage_cam_yuv_to_rgb(frameBuffer, firstPixel, secondPixel);
+    assert(firstPixel[0] >= 253 && firstPixel[1] < 4 && firstPixel[2] < 4);
+
+    camera.reg16 = true;
+    camera.regs[CAM_REG_JPEG] = 6; /* 3650 compressed still */
+    frameSize = 640 * 482 * 2;
+    frameBuffer[frameSize] = 42;
+    assert(ngage_cam_fill(&camera, frameBuffer, frameSize) == frameSize &&
+           frameBuffer[frameSize] == 42);
+    assert(frameBuffer[3] == 0xff && frameBuffer[2] == 0xd8);
+
+    frameBuffer[17] = 42;
+    assert(ngage_cam_fill(&camera, frameBuffer, 17) == 17 && frameBuffer[17] == 42);
+    assert(frameBuffer[3] == 0 && frameBuffer[2] == 0); /* no partial JPEG */
+
     assert(remove(getenv("IFZ_CAMERA_FRAME")) == 0);
-    cam.ccp[CAM_CCP_CTRL / 4] = 6;
-    ngage_cam_fill(&cam, dst, 160 * 120 * 2);
-    assert(!cameraFrameAvailable && dst[0] == 0 && dst[1] == 0);
+    camera.ccp[CAM_CCP_CTRL / 4] = 6;
+    ngage_cam_fill(&camera, frameBuffer, 160 * 120 * 2);
+    assert(!cameraFrameAvailable && frameBuffer[0] == 0 && frameBuffer[1] == 0);
     return 0;
 }
 """

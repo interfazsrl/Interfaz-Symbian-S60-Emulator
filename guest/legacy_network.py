@@ -242,7 +242,7 @@ static void ifz_reply(NgageIsiChan *port, const uint8_t *header, unsigned header
         memcpy(message->b + headerSize, payload, payloadSize);
     } else {
         /* NOS request 1 delivers just the data field to DATAPORT.CSY. */
-        message->len -= 11;
+        message->len = message->len - 11;
         memcpy(message->b, header + 11, headerSize - 11);
         memcpy(message->b + headerSize - 11, payload, payloadSize);
     }
@@ -272,7 +272,7 @@ static void ifz_ppp(NgageIsiChan *port, const uint8_t *header, const uint8_t *pa
             unsigned replySize = 6;
             /* Reject truncated options before accessing their type or payload. */
             for (unsigned optionOffset = 6; optionOffset < packetSize;
-                 optionOffset += packet[optionOffset + 1]) {
+                 optionOffset = optionOffset + packet[optionOffset + 1]) {
                 if (optionOffset + 2 > packetSize || packet[optionOffset + 1] < 2 ||
                     optionOffset + packet[optionOffset + 1] > packetSize) {
                     return;
@@ -280,13 +280,16 @@ static void ifz_ppp(NgageIsiChan *port, const uint8_t *header, const uint8_t *pa
                 unsigned optionType = packet[optionOffset];
                 if ((optionType == 3 || optionType == 129 || optionType == 131) &&
                     packet[optionOffset + 1] == 6) {
-                    uint32_t expectedAddress = optionType == 3 ? 0x0a00020f : 0x0a000203;
+                    uint32_t expectedAddress = 0x0a000203;
+                    if (optionType == 3) {
+                        expectedAddress = 0x0a00020f;
+                    }
                     if (ldl_be_p(packet + optionOffset + 2) != expectedAddress) {
                         reply[2] = 3;
-                        reply[replySize++] = optionType;
-                        reply[replySize++] = 6;
-                        stl_be_p(reply + replySize, expectedAddress);
-                        replySize += 4;
+                        reply[replySize] = optionType;
+                        reply[replySize + 1] = 6;
+                        stl_be_p(reply + replySize + 2, expectedAddress);
+                        replySize = replySize + 6;
                     }
                 }
             }
@@ -370,7 +373,7 @@ static void ifz_send(NgageIsiChan *channel, const uint8_t *message, uint32_t mes
        Publish the registration on the phone's SIM and SMS initialization. */
     if (channel == &isa_chan && ((message[3] == 9 && message[9] == 0x29) ||
                                  (message[3] == 2 && (message[9] == 0x16 || message[9] == 6)))) {
-        for (unsigned indicationIndex = 0; indicationIndex < ninds; indicationIndex++) {
+        for (unsigned indicationIndex = 0; indicationIndex < ninds; indicationIndex = indicationIndex + 1) {
             if ((inds[indicationIndex].unit != 0x45 && inds[indicationIndex].unit != 0x54 &&
                  inds[indicationIndex].unit != 7 && inds[indicationIndex].unit != 0x18 &&
                  inds[indicationIndex].unit != 0x56 && inds[indicationIndex].unit != 0x77) ||
@@ -405,9 +408,9 @@ static void ifz_send(NgageIsiChan *channel, const uint8_t *message, uint32_t mes
         replyHeader[7] = message[6];
         if (channel != &isa_chan) {
             if (message[payloadOffset] == 0x21) {
-                payloadOffset++;
+                payloadOffset = payloadOffset + 1;
             } else if (lduw_be_p(message + payloadOffset) == 0x21) {
-                payloadOffset += 2;
+                payloadOffset = payloadOffset + 2;
             } else {
                 ifz_ppp(dataPort, replyHeader, message + payloadOffset,
                         messageSize - payloadOffset);
@@ -420,7 +423,11 @@ static void ifz_send(NgageIsiChan *channel, const uint8_t *message, uint32_t mes
             (modemSocket < 0 && !ifz_bind())) {
             return;
         }
-        responseHeaderSize = channel == &isa_chan ? 11 : 13;
+        if (channel == &isa_chan) {
+            responseHeaderSize = 11;
+        } else {
+            responseHeaderSize = 13;
+        }
         dataChannel = dataPort;
         memcpy(responseHeader, replyHeader, responseHeaderSize);
         ssize_t bytesSent =
@@ -503,7 +510,7 @@ def patchModem(source):
     return _insert(
         source,
         "    uint8_t b[512];\n    uint32_t len = 0, max = 0;",
-        "    uint8_t b[2048];\n    uint32_t len = 0, max = 0;",
+        "    uint8_t b[2048];\n    uint32_t len = 0;\n    uint32_t max = 0;",
     )
 
 

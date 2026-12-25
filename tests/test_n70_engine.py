@@ -110,75 +110,101 @@ class N70Engine(TestCase):
 
 
 TRANSFERS = r"""
-static unsigned reads;
-static uint64_t address_sequence;
+static unsigned readCount;
+static uint64_t addressSequence;
 
-static void read_pixels(Rm1Lcd *l, uint64_t addr, void *dest, unsigned len)
+static void readPixels(Rm1Lcd* display, uint64_t address, void* destination, unsigned byteCount)
 {
-    uint8_t *bytes = dest;
-    reads++;
-    for (unsigned i = 0; i < len; ++i) {
-        address_sequence = address_sequence * 33 + addr + i;
-        bytes[i] = (uint8_t)((addr + i) ^ ((addr + i) >> 8));
+    uint8_t* pixelBytes = destination;
+    readCount = readCount + 1;
+    for (unsigned byteOffset = 0; byteOffset < byteCount; byteOffset = byteOffset + 1)
+    {
+        addressSequence = addressSequence * 33 + address + byteOffset;
+        pixelBytes[byteOffset] = (uint8_t)((address + byteOffset) ^ ((address + byteOffset) >> 8));
     }
 }
 
-static void transfer(uint32_t src, unsigned width, unsigned height,
-                     unsigned format, int ei, int fi, unsigned expected_reads)
+static void checkDisplayTransfer(uint32_t sourceAddress, unsigned width, unsigned height,
+                                 unsigned pixelFormat, int elementIndex, int frameIndex,
+                                 unsigned expectedReadCount)
 {
-    static Rm1Lcd original, studio;
-    memset(&original, 0, sizeof(original));
-    rm1_lcd_reset(&original);
-    original.mem_read = read_pixels;
-    original.writing = true;
-    original.reg[3] = format == 2 ? 0x47 : 0x67;
-    RM1_D(&original, 0xbc0) = format;
-    RM1_D(&original, 0xbc2) = ei ? 0x3080 : 0x80;
-    RM1_D(&original, 0xbc8) = src;
-    RM1_D(&original, 0xbca) = src >> 16;
-    RM1_D(&original, 0xbd8) = ei;
-    RM1_D(&original, 0xbda) = fi;
-    RM1_D(&original, 0xbf4) = (uint32_t)fi >> 16;
-    RM1_D(&original, 0xbe0) = width;
-    RM1_D(&original, 0xbe4) = height;
-    memcpy(&studio, &original, sizeof(studio));
+    static Rm1Lcd referenceDisplay;
+    static Rm1Lcd emulatedDisplay;
+    memset(&referenceDisplay, 0, sizeof(referenceDisplay));
+    rm1_lcd_reset(&referenceDisplay);
+    referenceDisplay.mem_read = readPixels;
+    referenceDisplay.writing = true;
+    if (pixelFormat == 2)
+    {
+        referenceDisplay.reg[3] = 0x47;
+    }
+    else
+    {
+        referenceDisplay.reg[3] = 0x67;
+    }
+    RM1_D(&referenceDisplay, 0xbc0) = pixelFormat;
+    if (elementIndex)
+    {
+        RM1_D(&referenceDisplay, 0xbc2) = 0x3080;
+    }
+    else
+    {
+        RM1_D(&referenceDisplay, 0xbc2) = 0x80;
+    }
+    RM1_D(&referenceDisplay, 0xbc8) = sourceAddress;
+    RM1_D(&referenceDisplay, 0xbca) = sourceAddress >> 16;
+    RM1_D(&referenceDisplay, 0xbd8) = elementIndex;
+    RM1_D(&referenceDisplay, 0xbda) = frameIndex;
+    RM1_D(&referenceDisplay, 0xbf4) = (uint32_t)frameIndex >> 16;
+    RM1_D(&referenceDisplay, 0xbe0) = width;
+    RM1_D(&referenceDisplay, 0xbe4) = height;
+    memcpy(&emulatedDisplay, &referenceDisplay, sizeof(emulatedDisplay));
 
-    reads = address_sequence = 0;
-    reference_rm1_lcd_dma_run(&original);
-    assert(reads == width * height);
-    uint64_t reference_addresses = address_sequence;
-    reads = address_sequence = 0;
-    rm1_lcd_dma_run(&studio);
-    assert(reads == expected_reads);
-    assert(address_sequence == reference_addresses);
-    assert(!memcmp(&studio, &original, sizeof(studio)));
+    readCount = 0;
+    addressSequence = 0;
+    reference_rm1_lcd_dma_run(&referenceDisplay);
+    assert(readCount == width * height);
+    uint64_t referenceAddresses = addressSequence;
+    readCount = 0;
+    addressSequence = 0;
+    rm1_lcd_dma_run(&emulatedDisplay);
+    assert(readCount == expectedReadCount);
+    assert(addressSequence == referenceAddresses);
+    assert(!memcmp(&emulatedDisplay, &referenceDisplay, sizeof(emulatedDisplay)));
 }
 
 int main(void)
 {
     /* Exhaust every data byte at each main and spare offset, including wrap. */
-    for (uint32_t i = 0; i < 528; ++i) {
-        for (unsigned b = 0; b < 256; ++b) {
-            uint32_t a = i, c = i;
-            uint16_t lo = 0x123, hi = 0x456, x = lo, y = hi;
-            reference_rm1_ecc_byte(&lo, &hi, &a, b);
-            rm1_ecc_byte(&x, &y, &c, b);
-            assert(a == c && x == lo && y == hi);
+    for (uint32_t pageOffset = 0; pageOffset < 528; pageOffset = pageOffset + 1)
+    {
+        for (unsigned byteValue = 0; byteValue < 256; byteValue = byteValue + 1)
+        {
+            uint32_t referenceOffset = pageOffset;
+            uint32_t actualOffset = pageOffset;
+            uint16_t referenceLow = 0x123;
+            uint16_t referenceHigh = 0x456;
+            uint16_t actualLow = referenceLow;
+            uint16_t actualHigh = referenceHigh;
+            reference_rm1_ecc_byte(&referenceLow, &referenceHigh, &referenceOffset, byteValue);
+            rm1_ecc_byte(&actualLow, &actualHigh, &actualOffset, byteValue);
+            assert(referenceOffset == actualOffset && actualLow == referenceLow &&
+                   actualHigh == referenceHigh);
         }
     }
-    transfer(0x10100000, 176, 208, 1, 0, 0, 208);
-    transfer(0x10200000, 176, 208, 2, 1, 1, 208);
-    transfer(0x10300000, 3, 5, 1, 1, 347, 5);   /* padded scanlines */
-    transfer(0x10300000, 3, 5, 2, 1, -32, 5);   /* backwards frame step */
-    transfer(0x10300000, 3, 5, 2, 3, 5, 15);    /* strided elements */
-    transfer(0x10300000, 3, 5, 1, -3, 1, 15);
-    transfer(0x10300000, 3, 5, 0, 1, 1, 15);    /* byte access */
-    transfer(0xfffbcc04, 4, 3, 2, 0, 0, 12);   /* device register range */
-    transfer(0x140ffff8, 4, 1, 1, 1, 1, 1);    /* final bytes of RAM */
-    transfer(0x140ffffa, 4, 1, 1, 1, 1, 4);    /* crosses bank boundary */
-    transfer(0x100ffffc, 4, 1, 1, 1, 1, 4);
-    transfer(0x10300000, 800, 1, 2, 1, 1, 800); /* wider than scratch */
-    transfer(0x10300000, 0, 1, 1, 1, 1, 0);
+    checkDisplayTransfer(0x10100000, 176, 208, 1, 0, 0, 208);
+    checkDisplayTransfer(0x10200000, 176, 208, 2, 1, 1, 208);
+    checkDisplayTransfer(0x10300000, 3, 5, 1, 1, 347, 5); /* padded scanlines */
+    checkDisplayTransfer(0x10300000, 3, 5, 2, 1, -32, 5); /* backwards frame step */
+    checkDisplayTransfer(0x10300000, 3, 5, 2, 3, 5, 15);  /* strided elements */
+    checkDisplayTransfer(0x10300000, 3, 5, 1, -3, 1, 15);
+    checkDisplayTransfer(0x10300000, 3, 5, 0, 1, 1, 15); /* byte access */
+    checkDisplayTransfer(0xfffbcc04, 4, 3, 2, 0, 0, 12); /* device register range */
+    checkDisplayTransfer(0x140ffff8, 4, 1, 1, 1, 1, 1);  /* final bytes of RAM */
+    checkDisplayTransfer(0x140ffffa, 4, 1, 1, 1, 1, 4);  /* crosses bank boundary */
+    checkDisplayTransfer(0x100ffffc, 4, 1, 1, 1, 1, 4);
+    checkDisplayTransfer(0x10300000, 800, 1, 2, 1, 1, 800); /* wider than scratch */
+    checkDisplayTransfer(0x10300000, 0, 1, 1, 1, 1, 0);
     return 0;
 }
 """

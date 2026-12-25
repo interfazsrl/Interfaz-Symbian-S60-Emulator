@@ -108,48 +108,68 @@ class Dct4(unittest.TestCase):
 #include <string.h>
 
 typedef int NgageIsiChan;
-#define lduw_be_p(p) ((p)[0] * 256 + (p)[1])
-#define ldl_be_p(p) ((uint32_t)lduw_be_p(p) << 16 | lduw_be_p((p) + 2))
-static void stw_be_p(uint8_t *p, unsigned v) { p[0] = v >> 8; p[1] = v; }
-static void stl_be_p(uint8_t *p, unsigned v) { stw_be_p(p, v >> 16); stw_be_p(p + 2, v); }
-static unsigned count, length[2];
-static uint8_t frames[2][256];
+#define lduw_be_p(buffer) ((buffer)[0] * 256 + (buffer)[1])
+#define ldl_be_p(buffer) ((uint32_t)lduw_be_p(buffer) << 16 | lduw_be_p((buffer) + 2))
 
-static void ifz_reply(NgageIsiChan *port, const uint8_t *header, unsigned len,
-                      const uint8_t *payload, unsigned size)
+static void stw_be_p(uint8_t* buffer, unsigned value)
 {
-    assert(count < 2 && size <= sizeof(frames[0]) && len == 11);
-    length[count] = size;
-    memcpy(frames[count++], payload, size);
+    buffer[0] = value >> 8;
+    buffer[1] = value;
+}
+
+static void stl_be_p(uint8_t* buffer, unsigned value)
+{
+    stw_be_p(buffer, value >> 16);
+    stw_be_p(buffer + 2, value);
+}
+
+static unsigned replyCount;
+static unsigned replyLengths[2];
+static uint8_t replies[2][256];
+
+static void ifz_reply(NgageIsiChan* port, const uint8_t* header, unsigned headerSize,
+                      const uint8_t* payload, unsigned payloadSize)
+{
+    assert(replyCount < 2 && payloadSize <= sizeof(replies[0]) && headerSize == 11);
+    replyLengths[replyCount] = payloadSize;
+    memcpy(replies[replyCount], payload, payloadSize);
+    replyCount = replyCount + 1;
 }
 """
             + ppp
             + r"""
 int main(void)
 {
-    uint8_t lcp[] = {0xc0, 0x21, 1, 1, 0, 8, 7, 2, 8, 2};
-    uint8_t options[] = {0x80, 0x21, 1, 4, 0, 16, 3, 6, 0, 0, 0, 0, 129, 6, 0, 0, 0, 0};
-    ifz_ppp(NULL, NULL, lcp, sizeof(lcp));
-    assert(count == 2 && frames[0][2] == 2 && frames[1][2] == 1);
-    assert(length[0] == sizeof(lcp) && !memcmp(frames[0] + 3, lcp + 3, sizeof(lcp) - 3));
-    count = 0;
-    ifz_ppp(NULL, NULL, options, sizeof(options));
-    assert(count == 1 && frames[0][2] == 3 && length[0] == sizeof(options));
-    assert(ldl_be_p(frames[0] + 8) == 0x0a00020f && ldl_be_p(frames[0] + 14) == 0x0a000203);
-    memcpy(options + 6, frames[0] + 6, sizeof(options) - 6);
-    count = 0;
-    ifz_ppp(NULL, NULL, options, sizeof(options));
-    assert(count == 2 && frames[0][2] == 2 && frames[1][2] == 1);
-    assert(ldl_be_p(frames[1] + 8) == 0x0a000202);
-    count = 0;
-    for (unsigned i = 0; i < sizeof(options); ++i) {
-        ifz_ppp(NULL, NULL, options, i);
+    uint8_t linkControlPacket[] = {0xc0, 0x21, 1, 1, 0, 8, 7, 2, 8, 2};
+    uint8_t networkOptions[] = {0x80, 0x21, 1, 4, 0, 16, 3, 6, 0, 0, 0, 0, 129, 6, 0, 0, 0, 0};
+
+    ifz_ppp(NULL, NULL, linkControlPacket, sizeof(linkControlPacket));
+    assert(replyCount == 2 && replies[0][2] == 2 && replies[1][2] == 1);
+    assert(replyLengths[0] == sizeof(linkControlPacket) &&
+           !memcmp(replies[0] + 3, linkControlPacket + 3, sizeof(linkControlPacket) - 3));
+
+    replyCount = 0;
+    ifz_ppp(NULL, NULL, networkOptions, sizeof(networkOptions));
+    assert(replyCount == 1 && replies[0][2] == 3 && replyLengths[0] == sizeof(networkOptions));
+    assert(ldl_be_p(replies[0] + 8) == 0x0a00020f && ldl_be_p(replies[0] + 14) == 0x0a000203);
+    memcpy(networkOptions + 6, replies[0] + 6, sizeof(networkOptions) - 6);
+
+    replyCount = 0;
+    ifz_ppp(NULL, NULL, networkOptions, sizeof(networkOptions));
+    assert(replyCount == 2 && replies[0][2] == 2 && replies[1][2] == 1);
+    assert(ldl_be_p(replies[1] + 8) == 0x0a000202);
+
+    replyCount = 0;
+    for (unsigned prefixLength = 0; prefixLength < sizeof(networkOptions);
+         prefixLength = prefixLength + 1)
+    {
+        ifz_ppp(NULL, NULL, networkOptions, prefixLength);
     }
-    options[7] = 0;
-    ifz_ppp(NULL, NULL, options, sizeof(options));
-    options[7] = 255;
-    ifz_ppp(NULL, NULL, options, sizeof(options));
-    assert(count == 0);
+    networkOptions[7] = 0;
+    ifz_ppp(NULL, NULL, networkOptions, sizeof(networkOptions));
+    networkOptions[7] = 255;
+    ifz_ppp(NULL, NULL, networkOptions, sizeof(networkOptions));
+    assert(replyCount == 0);
     return 0;
 }
 """

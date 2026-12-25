@@ -18,19 +18,30 @@ def _raster(source):
         "/* Return zero to discard both color and depth. Every u32 is a valid RGBA pixel. */",
     )
     source = _once(source, "u32 aDst, int aFog)", "u32 aDst, int aFog, int hasAlpha, u32* out)")
-    source = _once(source, "return -1;\n\tif (st->blend)", "return 0;\n\tif (st->blend)")
+    source = _once(
+        source,
+        "return -1;\n\tif (st->blend)",
+        "{\n            return 0;\n        }\n    if (st->blend)",
+    )
     source = _once(
         source,
         "db = aDst & 0xff, da = 255;",
-        "db = aDst & 0xff, da = hasAlpha ? (int)(aDst >> 24) : 255;",
+        """db = aDst & 0xff, da = 255;
+        if (hasAlpha) {
+            da = (int)(aDst >> 24);
+        }""",
     )
     # Calculate alpha after the RGB factors have consumed the original source
     # alpha. GL_SRC_ALPHA_SATURATE has a distinct alpha-channel factor.
     source = _once(
         source,
         "return (r << 16) | (g << 8) | b;",
-        "*out = (hasAlpha ? (u32)a << 24 : 0u) | ((u32)r << 16) | ((u32)g << 8) | (u32)b;\n"
-        "\treturn 1;",
+        """u32 pixel = ((u32)r << 16) | ((u32)g << 8) | (u32)b;
+    if (hasAlpha) {
+        pixel = pixel | ((u32)a << 24);
+    }
+    *out = pixel;
+    return 1;""",
     )
     source = _once(
         source,
@@ -48,9 +59,12 @@ def _raster(source):
     source = _once(
         source,
         "int general = aSt->tex ||",
-        "const int hasAlpha = aS->hasAlpha;\n"
-        "\tconst u32 mask = hasAlpha ? aS->colorMask : 0xffffffffu;\n"
-        "\tint general = hasAlpha || aSt->tex ||",
+        """const int hasAlpha = aS->hasAlpha;
+    u32 mask = 0xffffffffu;
+    if (hasAlpha) {
+        mask = aS->colorMask;
+    }
+    int general = hasAlpha || aSt->tex ||""",
     )
     source = _once(
         source,
@@ -63,7 +77,13 @@ def _raster(source):
         "row[x], cf >> 16);\n\t\t\t\t\tif (c >= 0)",
         "row[x], cf >> 16, hasAlpha, &shadedPixel))",
     )
-    source = _once(source, "row[x] = (u32)c;", "row[x] = (shadedPixel & mask) | (row[x] & ~mask);")
+    source = _once(
+        source,
+        "row[x] = (u32)c;",
+        """{
+                                row[x] = (shadedPixel & mask) | (row[x] & ~mask);
+                            }""",
+    )
 
     # Color clears honor the channel mask too, including transparent clears.
     # Preserve the fast fill for unmasked RGBA and all existing RGB clears.
@@ -71,12 +91,12 @@ def _raster(source):
         source,
         "for (int x = x0; x < x1; ++x) p[x] = aRgb;",
         """if (!aS->hasAlpha || aS->colorMask == 0xffffffffu) {
-                for (int column = x0; column < x1; ++column) {
+                for (int column = x0; column < x1; column = column + 1) {
                     p[column] = aRgb;
                 }
             } else {
                 u32 mask = aS->colorMask;
-                for (int column = x0; column < x1; ++column) {
+                for (int column = x0; column < x1; column = column + 1) {
                     p[column] = (aRgb & mask) | (p[column] & ~mask);
                 }
             }""",

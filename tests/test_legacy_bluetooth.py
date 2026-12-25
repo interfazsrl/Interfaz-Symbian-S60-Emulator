@@ -219,7 +219,11 @@ build qemu-system-arm: c_LINKER_RSP soc.o {obj} | unneeded
             )
             (stage / "qemu/main-loop.h").write_text(
                 "typedef void IOHandler(void*);\n"
-                "static void qemu_set_fd_handler(int fd, IOHandler *r, IOHandler *w, void *p) {}\n"
+                "\n"
+                "static void qemu_set_fd_handler(int descriptor, IOHandler* readHandler,\n"
+                "                                IOHandler* writeHandler, void* context)\n"
+                "{\n"
+                "}\n"
             )
             shutil.copyfile(ARM / "ngage_lprf.h", stage / "ngage_lprf.h")
             staged = bluetooth.patchLprf((ARM / "ngage_lprf.c").read_text(encoding="utf-8"))
@@ -230,38 +234,45 @@ build qemu-system-arm: c_LINKER_RSP soc.o {obj} | unneeded
 
 PROGRAM = r"""
 #include <assert.h>
+
 int main(void)
 {
-    NgageLprf s = {0};
-    int fd[2];
+    NgageLprf controller = {0};
+    int sockets[2];
     unsetenv("IFZ_LPRF_PORT");
-    ngage_lprf_init(&s);
-    assert(!socketpair(AF_UNIX, SOCK_STREAM | SOCK_NONBLOCK, 0, fd));
-    ifz_fd = fd[0];
-    const uint8_t cmd[] = {1,0,3,12,0};
-    uint8_t received[8];
-    ngage_lprf_hci(&s,cmd,sizeof(cmd));
-    assert(read(fd[1],received,sizeof(received)) == 4);
-    assert(!memcmp(received,"\x01\x03\x0c\x00",4));
-    const uint8_t event[] = {4,14,4,1,3,12,0,2,1,32,1,0,99};
-    assert(write(fd[1],event,2)==2);
-    ifz_read(&s);
-    assert(!s.rx_count);
-    assert(write(fd[1],event+2,sizeof(event)-2)==sizeof(event)-2);
-    ifz_read(&s);
-    assert(s.rx_count==2 && ngage_lprf_deliver(&s));
-    assert(ngage_lprf_read(&s, LPRF_REG_IRQ)&LPRF_IRQ_RX);
-    assert(ngage_lprf_read(&s, LPRF_REG_RXLEN)==8);
-    assert(ngage_lprf_read(&s, LPRF_REG_DATA)==0x0400);
-    assert(ngage_lprf_read(&s, LPRF_REG_DATA)==0x0e04);
-    assert(ngage_lprf_read(&s, LPRF_REG_DATA)==0x0103);
-    assert(ngage_lprf_read(&s, LPRF_REG_DATA)==0x0c00);
-    assert(s.rx_count==1 && ngage_lprf_deliver(&s));
-    assert(ngage_lprf_read(&s, LPRF_REG_RXLEN)==7);
-    assert(ngage_lprf_read(&s, LPRF_REG_DATA)==0x0200);
-    close(fd[1]);
-    ifz_read(&s);
-    assert(ifz_fd==-1);
+    ngage_lprf_init(&controller);
+    assert(!socketpair(AF_UNIX, SOCK_STREAM | SOCK_NONBLOCK, 0, sockets));
+    ifz_fd = sockets[0];
+
+    const uint8_t resetCommand[] = {1, 0, 3, 12, 0};
+    uint8_t commandBytes[8];
+    ngage_lprf_hci(&controller, resetCommand, sizeof(resetCommand));
+    assert(read(sockets[1], commandBytes, sizeof(commandBytes)) == 4);
+    assert(!memcmp(commandBytes, "\x01\x03\x0c\x00", 4));
+
+    const uint8_t eventPackets[] = {4, 14, 4, 1, 3, 12, 0, 2, 1, 32, 1, 0, 99};
+    assert(write(sockets[1], eventPackets, 2) == 2);
+    ifz_read(&controller);
+    assert(!controller.rx_count);
+
+    assert(write(sockets[1], eventPackets + 2, sizeof(eventPackets) - 2) ==
+           sizeof(eventPackets) - 2);
+    ifz_read(&controller);
+    assert(controller.rx_count == 2 && ngage_lprf_deliver(&controller));
+    assert(ngage_lprf_read(&controller, LPRF_REG_IRQ) & LPRF_IRQ_RX);
+    assert(ngage_lprf_read(&controller, LPRF_REG_RXLEN) == 8);
+    assert(ngage_lprf_read(&controller, LPRF_REG_DATA) == 0x0400);
+    assert(ngage_lprf_read(&controller, LPRF_REG_DATA) == 0x0e04);
+    assert(ngage_lprf_read(&controller, LPRF_REG_DATA) == 0x0103);
+    assert(ngage_lprf_read(&controller, LPRF_REG_DATA) == 0x0c00);
+
+    assert(controller.rx_count == 1 && ngage_lprf_deliver(&controller));
+    assert(ngage_lprf_read(&controller, LPRF_REG_RXLEN) == 7);
+    assert(ngage_lprf_read(&controller, LPRF_REG_DATA) == 0x0200);
+
+    close(sockets[1]);
+    ifz_read(&controller);
+    assert(ifz_fd == -1);
     return 0;
 }
 """

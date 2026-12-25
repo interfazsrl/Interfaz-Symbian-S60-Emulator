@@ -36,12 +36,22 @@ def _egl(source):
     source = _once(
         source,
         "sy_hw_surface_new(t, s);\t\t/* pbuffers;",
-        "if (!s->hasAlpha) sy_hw_surface_new(t, s);\t\t/* pbuffers;",
+        """if (!s->hasAlpha) {
+        sy_hw_surface_new(t, s);
+    }   /* pbuffers;""",
     )
     source = _once(
         source,
         "static void pixmap_flush(SySurface* s)",
-        """static void pixmap_reload(SySurface* surface)
+        """static int bitmapCopyMode(const SySurface* surface)
+{
+    if (surface->hasAlpha) {
+        return 2;
+    }
+    return 1;
+}
+
+static void pixmap_reload(SySurface* surface)
 {
     if (surface && surface->kind == 3 && !surface->pixmapDirty && surface->pixmap &&
         surface->color) {
@@ -59,7 +69,9 @@ static void pixmap_flush(SySurface* s)""",
     source = _once(
         source,
         "sy_bitmap_copy(s->pixmap, s->color, s->w, s->h, 1);",
-        "if (!sy_bitmap_copy(s->pixmap, s->color, s->w, s->h, 1)) s->pixmapDirty = 0;",
+        """if (!sy_bitmap_copy(s->pixmap, s->color, s->w, s->h, bitmapCopyMode(s))) {
+            s->pixmapDirty = 0;
+        }""",
     )
     source = _once(
         source,
@@ -100,10 +112,12 @@ def _bitmap(source):
         source,
         "case EColor16MU:\n\t\tcase EColor16MA:",
         """case EColor16MA:
-            for (int column = 0; column < w; ++column) {
+            for (int column = 0; column < w; column = column + 1) {
                 u32* bitmapPixel = (u32*)row + column;
-                if (aToBitmap) {
-                    *bitmapPixel = aToBitmap == 2 ? p[column] : (p[column] | 0xff000000u);
+                if (aToBitmap == 2) {
+                    *bitmapPixel = p[column];
+                } else if (aToBitmap) {
+                    *bitmapPixel = p[column] | 0xff000000u;
                 } else {
                     p[column] = *bitmapPixel;
                 }
@@ -121,9 +135,20 @@ def _openGl(source):
         """static void color_write(SyContext* context)
 {
     unsigned channelMask = context->colorMask;
-    context->draw->colorMask =
-        ((channelMask & 1) ? 0x00ff0000u : 0u) | ((channelMask & 2) ? 0x0000ff00u : 0u) |
-        ((channelMask & 4) ? 0x000000ffu : 0u) | ((channelMask & 8) ? 0xff000000u : 0u);
+    u32 pixelMask = 0;
+    if (channelMask & 1) {
+        pixelMask = pixelMask | 0x00ff0000u;
+    }
+    if (channelMask & 2) {
+        pixelMask = pixelMask | 0x0000ff00u;
+    }
+    if (channelMask & 4) {
+        pixelMask = pixelMask | 0x000000ffu;
+    }
+    if (channelMask & 8) {
+        pixelMask = pixelMask | 0xff000000u;
+    }
+    context->draw->colorMask = pixelMask;
     if (channelMask && context->draw->kind == 3) {
         context->draw->pixmapDirty = 1;
     }
@@ -137,7 +162,15 @@ static u32 pack_rgb(const float* c)""",
         """u32 clear = pack_rgb(c->clear);
     if (c->draw->hasAlpha) {
         float alpha = c->clear[3];
-        clear |= (alpha <= 0 ? 0u : alpha >= 1 ? 255u : (u32)(alpha * 255.0f + 0.5f)) << 24;
+        u32 alphaByte;
+        if (alpha <= 0) {
+            alphaByte = 0;
+        } else if (alpha >= 1) {
+            alphaByte = 255;
+        } else {
+            alphaByte = (u32)(alpha * 255.0f + 0.5f);
+        }
+        clear = clear | (alphaByte << 24);
     }
     if (mask & GL_COLOR_BUFFER_BIT) {
         color_write(c);
@@ -164,19 +197,35 @@ static int get_const(GLenum name, GLint* v)""",
         source,
         "case GL_ALPHA_BITS: case GL_STENCIL_BITS:",
         """case GL_ALPHA_BITS:
-        *v = draw_alpha() ? 8 : 0;
+        if (draw_alpha()) {
+            *v = 8;
+        } else {
+            *v = 0;
+        }
         return 1;
     case GL_STENCIL_BITS:""",
     )
     source = _once(
         source,
         "GL_IMPLEMENTATION_COLOR_READ_FORMAT_OES: *v = GL_RGB;",
-        "GL_IMPLEMENTATION_COLOR_READ_FORMAT_OES: *v = draw_alpha() ? GL_RGBA : GL_RGB;",
+        """GL_IMPLEMENTATION_COLOR_READ_FORMAT_OES:
+        if (draw_alpha()) {
+            *v = GL_RGBA;
+        } else {
+            *v = GL_RGB;
+        }
+       """,
     )
     source = _once(
         source,
         "GL_IMPLEMENTATION_COLOR_READ_TYPE_OES: *v = GL_UNSIGNED_SHORT_5_6_5;",
-        "GL_IMPLEMENTATION_COLOR_READ_TYPE_OES: *v = draw_alpha() ? GL_UNSIGNED_BYTE : GL_UNSIGNED_SHORT_5_6_5;",
+        """GL_IMPLEMENTATION_COLOR_READ_TYPE_OES:
+        if (draw_alpha()) {
+            *v = GL_UNSIGNED_BYTE;
+        } else {
+            *v = GL_UNSIGNED_SHORT_5_6_5;
+        }
+       """,
     )
     source = _once(
         source, "sy_hw_sync(c->draw);", "SySurface* s = sy_read_target(c);\n\tsy_hw_sync(s);"
@@ -185,7 +234,13 @@ static int get_const(GLenum name, GLint* v)""",
     return _once(
         source,
         "if (bpp == 4) d[3] = 255;",
-        "if (bpp == 4) d[3] = s->hasAlpha ? (u8)(px >> 24) : 255;",
+        """if (bpp == 4) {
+                    if (s->hasAlpha) {
+                        d[3] = (u8)(px >> 24);
+                    } else {
+                        d[3] = 255;
+                    }
+                }""",
     )
 
 
@@ -194,7 +249,11 @@ def _texture(source):
         source,
         "d[i] = px | 0xff000000u;\t/* our colour buffers have no alpha: opaque */",
         """int alpha = t->base == GL_RGBA || t->base == GL_ALPHA || t->base == GL_LUMINANCE_ALPHA;
-            d[i] = s->hasAlpha && alpha ? px : (px | 0xff000000u);""",
+            if (s->hasAlpha && alpha) {
+                d[i] = px;
+            } else {
+                d[i] = px | 0xff000000u;
+            }""",
     )
     if source.count("copy_from_surface(t, c->draw,") != 2:
         raise ValueError("Unexpected texture read targets.")
@@ -212,7 +271,10 @@ def _read(source):
 static inline SySurface* sy_read_target(SyContext* context)
 {
     SyThread* thread = sy_thread_peek();
-    return thread && thread->read ? thread->read : context->draw;
+    if (thread && thread->read) {
+        return thread->read;
+    }
+    return context->draw;
 }""",
     )
 
@@ -232,12 +294,9 @@ def apply(source):
         if name == "egl.c":
             text = _once(
                 text,
-                "s->color, s->w, s->h, 1)) s->pixmapDirty",
-                "s->color, s->w, s->h, s->hasAlpha ? 2 : 1)) s->pixmapDirty",
-            )
-            text = _once(
-                text,
-                "sy_bitmap_copy(aPixmap, s->color, s->w, s->h, 1)",
-                "sy_bitmap_copy(aPixmap, s->color, s->w, s->h, s->hasAlpha ? 2 : 1)",
+                "if (!aPixmap || sy_bitmap_copy(aPixmap, s->color, s->w, s->h, 1)) return fail(t, EGL_BAD_NATIVE_PIXMAP);",
+                """if (!aPixmap || sy_bitmap_copy(aPixmap, s->color, s->w, s->h, bitmapCopyMode(s))) {
+        return fail(t, EGL_BAD_NATIVE_PIXMAP);
+    }""",
             )
         path.write_text(text, encoding="utf-8")

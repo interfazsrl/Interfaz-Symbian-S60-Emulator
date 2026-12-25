@@ -30,15 +30,17 @@ def _inject(source):
 def _patchMmc(source):
     """EPBUSM starts writes with GO 0x15, also used to continue a transfer."""
     edits = {
-        "    uint32_t rca;": "    uint32_t rca;\n    bool command_pending;",
-        "case 0x1c: s->cmd = v & 0x3f;": "case 0x1c: s->command_pending = true; s->cmd = v & 0x3f;",
-        "if (v == 2) {": "if (v == 2) {\n            s->command_pending = false;",
+        "    uint32_t rca;": "    uint32_t rca;\n    bool commandPending;",
+        "case 0x1c: s->cmd = v & 0x3f;": """case 0x1c:
+        s->commandPending = true;
+        s->cmd = v & 0x3f;""",
+        "if (v == 2) {": "if (v == 2) {\n            s->commandPending = false;",
         "    if (!data) {": """    /* A fresh command register write distinguishes a new block address
      * from GO-only continuations of a multi-block write, including retries. */
-    if (v == 0x15 && s->command_pending && (s->cmd == 24 || s->cmd == 25)) {
+    if (v == 0x15 && s->commandPending && (s->cmd == 24 || s->cmd == 25)) {
         phase = 0;
     }
-    s->command_pending = false;
+    s->commandPending = false;
     if (!data) {""",
     }
     for marker, replacement in edits.items():

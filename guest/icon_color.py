@@ -87,17 +87,17 @@ def _textures(source):
     source = _once(
         source,
         "\tc->bound = &c->defaultTex;\n",
-        "\tc->unit[0].bound = c->unit[1].bound = &c->defaultTex;\n",
+        "\tc->unit[0].bound = &c->defaultTex;\n\tc->unit[1].bound = &c->defaultTex;\n",
     )
     source = _once(
         source,
         "c->envMode = GL_MODULATE;",
-        "c->unit[0].envMode = c->unit[1].envMode = GL_MODULATE;",
+        "c->unit[0].envMode = GL_MODULATE;\n\tc->unit[1].envMode = GL_MODULATE;",
     )
     source = _once(
         source,
         "if (c->bound == t) c->bound = &c->defaultTex;",
-        """for (int unitIndex = 0; unitIndex < 2; ++unitIndex) {
+        """for (int unitIndex = 0; unitIndex < 2; unitIndex = unitIndex + 1) {
             if (c->unit[unitIndex].bound == t) {
                 c->unit[unitIndex].bound = &c->defaultTex;
             }
@@ -125,13 +125,15 @@ def _frontend(source):
     mat_identity(c->unit[1].tex[0]);""",
     )
     setup = _once(
-        setup, "c->texcoord[3] = 1.0f;", "c->unit[0].texcoord[3] = c->unit[1].texcoord[3] = 1.0f;"
+        setup,
+        "c->texcoord[3] = 1.0f;",
+        "c->unit[0].texcoord[3] = 1.0f;\n\tc->unit[1].texcoord[3] = 1.0f;",
     )
     setup = _once(
         setup,
         "c->ta.size = 4; c->ta.type = GL_FLOAT;",
-        "c->unit[0].ta.size = c->unit[1].ta.size = 4;\n"
-        "\tc->unit[0].ta.type = c->unit[1].ta.type = GL_FLOAT;",
+        "c->unit[0].ta.size = 4;\n\tc->unit[1].ta.size = 4;\n"
+        "\tc->unit[0].ta.type = GL_FLOAT;\n\tc->unit[1].ta.type = GL_FLOAT;",
     )
     setup = _once(
         setup,
@@ -160,8 +162,11 @@ def _frontend(source):
     pipeline = _once(
         pipeline,
         "const SyTex* t = c->bound;",
-        "f->sampler = &c->unit[!c->unit[0].texture2D && c->unit[1].texture2D];\n"
-        "\tconst SyTex* t = f->sampler->bound;",
+        """f->sampler = &c->unit[0];
+    if (!c->unit[0].texture2D && c->unit[1].texture2D) {
+        f->sampler = &c->unit[1];
+    }
+    const SyTex* t = f->sampler->bound;""",
     )
     pipeline = re.sub(
         r"c->(tex|texTop|texcoord|ta|texture2D|envMode|envColor)\b", r"f->sampler->\1", pipeline

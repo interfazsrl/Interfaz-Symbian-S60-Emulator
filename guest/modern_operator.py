@@ -72,17 +72,17 @@ static TInt IfzOperator(TUint8* operatorName)
     if (hexLength <= 0 || hexLength > 64 || hexLength % 4) {
         return 0;
     }
-    for (TInt digitIndex = 0; digitIndex < hexLength; ++digitIndex) {
+    for (TInt digitIndex = 0; digitIndex < hexLength; digitIndex = digitIndex + 1) {
         TInt digit = hexDigits[digitIndex];
         if (digit >= '0' && digit <= '9') {
-            digit -= '0';
+            digit = digit - '0';
         } else if (digit >= 'a' && digit <= 'f') {
-            digit -= 'a' - 10;
+            digit = digit - ('a' - 10);
         } else {
             return 0;
         }
         if (digitIndex & 1) {
-            operatorName[digitIndex / 2] |= digit;
+            operatorName[digitIndex / 2] = operatorName[digitIndex / 2] | digit;
         } else {
             operatorName[digitIndex / 2] = (TUint8)(digit << 4);
         }
@@ -128,7 +128,10 @@ static TInt IfzRegistration(TUint8* message, TInt& messageLength, TUint8* indica
     if (messageLength != 40 && messageLength != 44) {
         return 0;
     }
-    const TInt commonBlockSize = message[3] == 0x0a ? 8 : 4;
+    TInt commonBlockSize = 4;
+    if (message[3] == 0x0a) {
+        commonBlockSize = 8;
+    }
     const TInt gsmOffset = 12 + commonBlockSize;
     if ((message[3] != 0x0a && message[3] != 0xc8) || (message[9] != 1 && message[9] != 2) ||
         messageLength != gsmOffset + 24 || message[10] || message[11] != 2 || message[12] ||
@@ -148,16 +151,16 @@ static TInt IfzRegistration(TUint8* message, TInt& messageLength, TUint8* indica
         if (message[16] || messageLength + paddedNameSize > KMaxRxMsg) {
             return 0;
         }
-        for (TInt byteIndex = messageLength - 1; byteIndex >= gsmOffset; --byteIndex) {
+        for (TInt byteIndex = messageLength - 1; byteIndex >= gsmOffset; byteIndex = byteIndex - 1) {
             message[byteIndex + paddedNameSize] = message[byteIndex];
         }
-        message[13] += paddedNameSize;
+        message[13] = message[13] + paddedNameSize;
         message[16] = 1;
         message[18] = 1;
         message[19] = (TUint8)(nameLength / 2);
         memcpy(message + gsmOffset, name, nameLength);
         memset(message + gsmOffset + nameLength, 0, paddedNameSize - nameLength);
-        messageLength += paddedNameSize;
+        messageLength = messageLength + paddedNameSize;
         message[4] = (TUint8)(messageLength - 6);
         if (message[9] != 2) {
             return 0;
@@ -181,16 +184,21 @@ static TInt IfzRegistration(TUint8* message, TInt& messageLength, TUint8* indica
     indication[8] = 0;
     indication[9] = 0x43;
     memcpy(indication + 10, message + gsmOffset + 8, 3);
-    indication[13] = indication[14] = 0;
+    indication[13] = 0;
+    indication[14] = 0;
     indication[15] = 2;
     const TInt size = (7 + nameLength + 3) & ~3;
-    for (TInt blockIndex = 0; blockIndex < 2; ++blockIndex) {
+    for (TInt blockIndex = 0; blockIndex < 2; blockIndex = blockIndex + 1) {
         TUint8* nameBlock = indication + 16 + blockIndex * size;
         nameBlock[0] = (TUint8)(0x48 + blockIndex);
         nameBlock[1] = (TUint8)size;
         nameBlock[2] = (TUint8)(3 + nameLength);
         nameBlock[3] = 0;
-        nameBlock[4] = blockIndex ? 0x45 : 0x43;
+        if (blockIndex == 0) {
+            nameBlock[4] = 0x43;
+        } else {
+            nameBlock[4] = 0x45;
+        }
         nameBlock[5] = (TUint8)(1 + nameLength);
         nameBlock[6] = 0x90;
         memcpy(nameBlock + 7, name, nameLength);
@@ -210,7 +218,8 @@ _REG93 = r"""
     if (net93) {
         memcpy(registrationQuery, aData, sizeof(registrationQuery));
         registrationQuery[4] = sizeof(registrationQuery) - 6;
-        registrationQuery[5] = registrationQuery[9] = 0;
+        registrationQuery[5] = 0;
+        registrationQuery[9] = 0;
         aData = registrationQuery;
         aLen = sizeof(registrationQuery);
     }
@@ -258,7 +267,11 @@ def patchDriver(source, driver):
         # the E1 conversion to this handle and leave asynchronous messages alone.
         "void Drain();": "void Drain(TInt aReg93Handle = 0);",
         "void DIscPeerFactory::Drain()": "void DIscPeerFactory::Drain(TInt aReg93Handle)",
-        "iF->Drain();": "iF->Drain(net93 ? iSlot : 0);",
+        "iF->Drain();": """if (net93) {
+        iF->Drain(iSlot);
+    } else {
+        iF->Drain(0);
+    }""",
         forward: _HELPERS.replace("IFZ_DRIVER", driver or "") + forward + _REG93,
         send: _SIM + "\t" + send,
         "\t\t\tc->Queue(m, len);": _QUEUE,
