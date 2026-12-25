@@ -1,103 +1,138 @@
 """Cold-boot operator settings and synthetic BB5 modem frames, without firmware."""
-from copy import deepcopy
+
 import os
-from pathlib import Path
 import shutil
 import subprocess
-from tempfile import TemporaryDirectory
 import tomllib
+from copy import deepcopy
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from unittest import TestCase
 from unittest.mock import patch
 
 from guest import access_point, modern_operator, studio_net
 from vendor.qembian.tools import device, instance
 
-
 ROOT = Path(__file__).resolve().parents[1]
-ENGINE = ROOT / 'vendor/qembian'
-DRIVER = ENGINE / 'src/standins/_shared/iscpeer.inl'
+ENGINE = ROOT / "vendor/qembian"
+DRIVER = ENGINE / "src/standins/_shared/iscpeer.inl"
 
 
 class OperatorTests(TestCase):
-    def test_all_modern_profiles_round_trip_the_longest_name(self):
-        boards = ('3250-rm38', '5800-rm356', '808-rm807', 'e71-rm346', 'e72-rm530',
-                  'n73-rm132', 'n93-rm55', 'n95-rm159', 'n95-8gb-rm320')
-        name = 'Ș;=,NET 12345678'
+    def testAllModernProfilesRoundTripTheLongestName(self):
+        boards = (
+            "3250-rm38",
+            "5800-rm356",
+            "808-rm807",
+            "e71-rm346",
+            "e72-rm530",
+            "n73-rm132",
+            "n93-rm55",
+            "n95-rm159",
+            "n95-8gb-rm320",
+        )
+        name = "Ș;=,NET 12345678"
         for board in boards:
-            model = 'nokia-' + board
-            with self.subTest(model=model), patch.dict(os.environ, IFZ_OPERATOR=name + 'overflow'):
-                if (ROOT / 'guest' / model / 'model.toml').exists():
-                    with patch.object(device, 'MODELS', str(ROOT / 'guest')):
+            model = "nokia-" + board
+            with self.subTest(model=model), patch.dict(os.environ, IFZ_OPERATOR=name + "overflow"):
+                if (ROOT / "guest" / model / "model.toml").exists():
+                    with patch.object(device, "MODELS", str(ROOT / "guest")):
                         profile = device._load_model(model, [])
                 else:
                     profile = device._load_model(model, [])
                 original = deepcopy(profile)
                 driver = modern_operator.modem(profile)
                 self.assertIsNotNone(driver)
-                phone = {'overrides': {'sim': {'present': True, 'ip': '10.0.2.15',
-                                               'dns': '10.0.2.3', 'mtu': 1400}}}
-                studio_net._sim_ready(phone, profile)
+                phone = {
+                    "overrides": {
+                        "sim": {"present": True, "ip": "10.0.2.15", "dns": "10.0.2.3", "mtu": 1400}
+                    }
+                }
+                studio_net._simReady(phone, profile)
                 self.assertEqual(profile, original)
                 lines = []
-                instance._table('overrides', phone['overrides'], lines)
-                saved = tomllib.loads('\n'.join(lines))
+                instance._table("overrides", phone["overrides"], lines)
+                saved = tomllib.loads("\n".join(lines))
                 self.assertEqual(phone, saved)
-                self.assertEqual(device.override_problems(saved['overrides']), [])
-                cfg = device.board_config(device._merge(profile, saved['overrides']))
-                self.assertLess(len(cfg.encode('ascii')), 1024)
-                fields = dict(p.split('=', 1) for p in cfg.split(';'))
-                self.assertEqual(fields['sim.spn'], 'S???NET 12345678')
-                self.assertEqual(bytes.fromhex(fields[driver + '.operator']).decode('utf-16-be'), name)
+                self.assertEqual(device.override_problems(saved["overrides"]), [])
+                cfg = device.board_config(device._merge(profile, saved["overrides"]))
+                self.assertLess(len(cfg.encode("ascii")), 1024)
+                fields = dict(setting.split("=", 1) for setting in cfg.split(";"))
+                self.assertEqual(fields["sim.spn"], "S???NET 12345678")
+                self.assertEqual(
+                    bytes.fromhex(fields[driver + ".operator"]).decode("utf-16-be"), name
+                )
 
-    def test_replacing_the_name_preserves_other_overrides_and_never_duplicates_the_modem(self):
-        settings = {'name': 'iscdriver', 'config': {'key': 1}}
-        phone = {'overrides': {'standins': [settings]}}
-        for value, expected in (('  \n', 'Interfaz NET'), ('A\u030a\nB', 'Å B')):
+    def testReplacingTheNamePreservesOtherOverridesAndNeverDuplicatesTheModem(self):
+        settings = {"name": "iscdriver", "config": {"key": 1}}
+        phone = {"overrides": {"standins": [settings]}}
+        for value, expected in (("  \n", "Interfaz NET"), ("A\u030a\nB", "Å B")):
             with patch.dict(os.environ, IFZ_OPERATOR=value):
-                modern_operator.configure(phone, phone['overrides'])
-                self.assertEqual(len(phone['overrides']['standins']), 1)
-                self.assertEqual(settings['config'], {'key': 1, 'operator': expected.encode('utf-16-be').hex()})
+                modern_operator.configure(phone, phone["overrides"])
+                self.assertEqual(len(phone["overrides"]["standins"]), 1)
+                self.assertEqual(
+                    settings["config"], {"key": 1, "operator": expected.encode("utf-16-be").hex()}
+                )
 
-    def test_build_uses_native_packet_controls_on_isa_and_old_controls_on_isc(self):
-        with TemporaryDirectory() as tmp:
-            root = Path(tmp)
+    def testBuildUsesNativePacketControlsOnIsaAndOldControlsOnIsc(self):
+        with TemporaryDirectory() as temporaryPath:
+            root = Path(temporaryPath)
             source = root / DRIVER.relative_to(ENGINE)
             source.parent.mkdir(parents=True)
             shutil.copyfile(DRIVER, source)
-            (root / 'gen').mkdir()
-            for name in ('iscdriver', 'nokiaiscdriver', 'isaaccessldd'):
+            (root / "gen").mkdir()
+            for name in ("iscdriver", "nokiaiscdriver", "isaaccessldd"):
                 stage = root / name
                 stage.mkdir()
-                profile = {'standins': [{'name': name}], 'kernel': {'baseport': 'syborg'},
-                           'platform': {'os_version': '9.1' if name == 'iscdriver' else '9.3'},
-                           '_model': 'example'}
-                access_point._build_modem(stage, root, profile, root, lambda *args: None)
-                built = (stage / source.name).read_text(encoding='UTF-8')
-                self.assertIn(name + '.operator', built)
-                self.assertEqual('case 6: // RIscApi::DataReceive' in built, name != 'isaaccessldd')
-                self.assertEqual('q.iLen = 52;' in built, name == 'iscdriver')
+                if name == "iscdriver":
+                    systemVersion = "9.1"
+                else:
+                    systemVersion = "9.3"
+                profile = {
+                    "standins": [{"name": name}],
+                    "kernel": {"baseport": "syborg"},
+                    "platform": {"os_version": systemVersion},
+                    "_model": "example",
+                }
+
+                def ignoreModemCommand(*args):
+                    return None
+
+                access_point._buildModem(stage, root, profile, root, ignoreModemCommand)
+                built = (stage / source.name).read_text(encoding="UTF-8")
+                self.assertIn(name + ".operator", built)
+                self.assertEqual("case 6: // RIscApi::DataReceive" in built, name != "isaaccessldd")
+                self.assertEqual("q.iLen = 52;" in built, name == "iscdriver")
             self.assertEqual(source.read_bytes(), DRIVER.read_bytes())
         with self.assertRaises(ValueError):
-            modern_operator.patch_driver('unsupported', 'iscdriver')
+            modern_operator.patchDriver("unsupported", "iscdriver")
 
-    def test_native_packet_layouts(self):
-        compiler = shutil.which('c++') or shutil.which('cl')
+    def testNativePacketLayouts(self):
+        compiler = shutil.which("c++") or shutil.which("cl")
         if not compiler:
-            self.skipTest('A C++ compiler is needed for the packet test.')
-        source = modern_operator.patch_driver(DRIVER.read_text(encoding='utf-8'), 'iscdriver')
-        helpers = source[source.index('#include "boardconfig.h"'):source.index('void DIscPeerFactory::Isr(')]
-        registers = source[source.index('enum { KMTxChannel'):source.index('const TInt KDataQueue')]
-        with TemporaryDirectory() as tmp:
-            folder = Path(tmp)
-            (folder / 'boardconfig.h').write_text('')
-            (folder / 'test.cpp').write_text(_STUB.replace('// REGISTERS', registers) + helpers + _TEST)
-            cmd = ([compiler, '/nologo', '/Fetest.exe', 'test.cpp'] if Path(compiler).stem == 'cl' else
-                   [compiler, '-std=c++98', 'test.cpp', '-o', 'test.exe'])
-            subprocess.run(cmd, check=True, cwd=folder)
-            subprocess.run([folder / 'test.exe'], check=True, cwd=folder)
+            self.skipTest("A C++ compiler is needed for the packet test.")
+        source = modern_operator.patchDriver(DRIVER.read_text(encoding="utf-8"), "iscdriver")
+        helpers = source[
+            source.index('#include "boardconfig.h"') : source.index("void DIscPeerFactory::Isr(")
+        ]
+        registers = source[
+            source.index("enum { KMTxChannel") : source.index("const TInt KDataQueue")
+        ]
+        with TemporaryDirectory() as temporaryPath:
+            folder = Path(temporaryPath)
+            (folder / "boardconfig.h").write_text("")
+            (folder / "test.cpp").write_text(
+                _STUB.replace("// REGISTERS", registers) + helpers + _TEST
+            )
+            if Path(compiler).stem == "cl":
+                commandArguments = [compiler, "/nologo", "/Fetest.exe", "test.cpp"]
+            else:
+                commandArguments = [compiler, "-std=c++98", "test.cpp", "-o", "test.exe"]
+            subprocess.run(commandArguments, check=True, cwd=folder)
+            subprocess.run([folder / "test.exe"], check=True, cwd=folder)
 
 
-_STUB = r'''
+_STUB = r"""
 #include <assert.h>
 #include <string.h>
 typedef int TInt;
@@ -152,9 +187,9 @@ public:
     void Forward(TInt, const TUint8*, TInt);
     void HandleSend(const TUint8*, TInt);
 };
-'''
+"""
 
-_TEST = r'''
+_TEST = r"""
 int main() {
     DIscPeerChannel c;
     DIscPeerFactory factory;
@@ -238,4 +273,4 @@ int main() {
     assert(!IfzRegistration(m,len,nitz));
     return 0;
 }
-'''
+"""

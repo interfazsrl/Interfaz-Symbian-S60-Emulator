@@ -1,9 +1,18 @@
 """Choose phone RAM, engine RAM and the phone's separate storage volumes."""
+
 from PySide6.QtCore import Qt
-from PySide6.QtWidgets import (QDialog, QVBoxLayout, QHBoxLayout, QSpinBox,
-                               QButtonGroup, QMessageBox, QPushButton)
-from .design import button, label, panel
+from PySide6.QtWidgets import (
+    QButtonGroup,
+    QDialog,
+    QHBoxLayout,
+    QMessageBox,
+    QPushButton,
+    QSpinBox,
+    QVBoxLayout,
+)
+
 from . import memory, resources
+from .design import button, label, panel
 from .resource_panel import ResourcePanel
 
 
@@ -11,8 +20,8 @@ class Allocation(QHBoxLayout):
     def __init__(self, parent, default, minimum, maximum, step, stored):
         super().__init__()
         self.group = QButtonGroup(parent)
-        self.default = button(f'Default ({default} MB)', self.reset)
-        self.custom = button('Custom', self.edit)
+        self.default = button(f"Default ({default} MB)", self.reset)
+        self.custom = button("Custom", self.edit)
         for option in (self.default, self.custom):
             option.setCheckable(True)
             option.setFocusPolicy(Qt.StrongFocus)
@@ -20,28 +29,39 @@ class Allocation(QHBoxLayout):
             self.addWidget(option)
         self.amount = QSpinBox()
         self.minimum, self.maximum = minimum, maximum
-        self.amount.setRange(minimum if stored else min(default, minimum),
-                             maximum if stored else max(default, maximum))
-        self.amount.setSuffix(' MB')
+        if stored:
+            lowerBound = minimum
+            upperBound = maximum
+        else:
+            lowerBound = min(default, minimum)
+            upperBound = max(default, maximum)
+        self.amount.setRange(
+            lowerBound,
+            upperBound,
+        )
+        self.amount.setSuffix(" MB")
         self.amount.setSingleStep(step)
         self.amount.setButtonSymbols(QSpinBox.NoButtons)
         self.amount.setAlignment(Qt.AlignCenter)
         self.amount.setMinimumWidth(78)
-        self.box = panel('dimension')
+        self.box = panel("dimension")
         controls = QHBoxLayout(self.box)
         controls.setContentsMargins(2, 2, 2, 2)
         controls.setSpacing(0)
-        less = button('-', self.amount.stepDown)
-        more = button('+', self.amount.stepUp)
-        less.setAccessibleName('Decrease memory')
-        more.setAccessibleName('Increase memory')
+        less = button("-", self.amount.stepDown)
+        more = button("+", self.amount.stepUp)
+        less.setAccessibleName("Decrease memory")
+        more.setAccessibleName("Increase memory")
         for widget in (less, self.amount, more):
             controls.addWidget(widget)
         self.amount.setValue(stored or default)
-        self.amount.setAccessibleName('Custom memory in megabytes')
+        self.amount.setAccessibleName("Custom memory in megabytes")
         self.addStretch()
         self.addWidget(self.box)
-        (self.custom if stored else self.default).setChecked(True)
+        if stored:
+            (self.custom).setChecked(True)
+        else:
+            (self.default).setChecked(True)
         self.box.setEnabled(bool(stored))
         self.base = default
 
@@ -57,142 +77,188 @@ class Allocation(QHBoxLayout):
         self.amount.selectAll()
 
     def value(self):
-        return self.amount.value() if self.custom.isChecked() else 0
+        if self.custom.isChecked():
+            return self.amount.value()
+        else:
+            return 0
 
 
 class ResourcesDialog(QDialog):
     def __init__(self, parent, phone):
         super().__init__(parent)
-        self.setWindowTitle('Resources')
+        self.setWindowTitle("Resources")
         self.setWindowFlag(Qt.WindowMaximizeButtonHint)
         self.setSizeGripEnabled(True)
         self.setMinimumSize(680, 540)
         self.resize(772, 588)
-        self.setStyleSheet('#dimension:disabled, #dimension QSpinBox:disabled {'
-                           'color:#837e76;background:#f4f3f0;}'
-                           '#resourceFoot {border-top:1px solid #e8e5e0;}')
+        self.setStyleSheet(
+            "#dimension:disabled, #dimension QSpinBox:disabled {"
+            "color:#837e76;background:#f4f3f0;}"
+            "#resourceFoot {border-top:1px solid #e8e5e0;}"
+        )
         self.phone = phone
         data = memory.load()
-        self.initial = (memory.phone_mb(phone, data), memory.engine_mb(data),
-                        *memory.storage_mb(phone, data))
-        self.initial_controls = resources.load(phone, data)
+        self.initial = (
+            memory.phoneMb(phone, data),
+            memory.engineMb(data),
+            *memory.storageMb(phone, data),
+        )
+        self.initialControls = resources.load(phone, data)
         self.board = None
         outer = QVBoxLayout(self)
         outer.setContentsMargins(0, 0, 0, 0)
         outer.setSpacing(0)
-        self.panel = ResourcePanel(parent, phone, self.initial_controls)
+        self.panel = ResourcePanel(parent, phone, self.initialControls)
         outer.addWidget(self.panel, 1)
-        self.ram_tab = self.panel.tabs['RAM']
-        self.storage_tab = self.panel.tabs['Storage']
+        self.ramTab = self.panel.tabs["RAM"]
+        self.storageTab = self.panel.tabs["Storage"]
 
         def note(layout, text):
             line = label(text)
             line.setWordWrap(True)
             layout.addWidget(line)
 
-        layout = self.panel.pages['RAM']
+        layout = self.panel.pages["RAM"]
         if not phone.legacy and phone.engine:
-            layout.addWidget(panel('rule'))
+            layout.addWidget(panel("rule"))
         default = memory.DEFAULT_MB.get(phone.engine)
         if default is None:
-            note(layout, 'No emulated board')
+            note(layout, "No emulated board")
         elif phone.legacy:
-            layout.addWidget(label(f'Phone RAM   /   {default} MB (fixed)', 'saved'))
+            layout.addWidget(label(f"Phone RAM   /   {default} MB (fixed)", "saved"))
         else:
-            layout.addWidget(label('PHONE RAM', 'kicker'))
+            layout.addWidget(label("PHONE RAM", "kicker"))
             self.board = Allocation(self, default, default, memory.MAX_MB, 2, self.initial[0])
-            self.board.amount.setAccessibleName('Phone RAM in megabytes')
+            self.board.amount.setAccessibleName("Phone RAM in megabytes")
             layout.addLayout(self.board)
-            note(layout, f'{default}–{memory.MAX_MB} MB · Next phone start')
-        layout.addWidget(panel('rule'))
-        layout.addWidget(label('ENGINE RAM   /   ALL PHONES', 'kicker'))
-        limit = memory.engine_limit()
-        self.engine = Allocation(self, memory.ENGINE_DEFAULT, memory.ENGINE_MIN,
-                                 limit, 256, self.initial[1])
-        self.engine.amount.setAccessibleName('Engine RAM in megabytes')
+            note(layout, f"{default}–{memory.MAX_MB} MB · Next phone start")
+        layout.addWidget(panel("rule"))
+        layout.addWidget(label("ENGINE RAM   /   ALL PHONES", "kicker"))
+        limit = memory.engineLimit()
+        self.engine = Allocation(
+            self, memory.ENGINE_DEFAULT, memory.ENGINE_MIN, limit, 256, self.initial[1]
+        )
+        self.engine.amount.setAccessibleName("Engine RAM in megabytes")
         layout.addLayout(self.engine)
-        note(layout, f'{memory.ENGINE_MIN}–{limit} MB · Reopen the emulator to apply')
+        note(layout, f"{memory.ENGINE_MIN}–{limit} MB · Reopen the emulator to apply")
         layout.addStretch()
 
-        storage = self.panel.pages['Storage']
-        storage.addWidget(panel('rule'))
+        storage = self.panel.pages["Storage"]
+        storage.addWidget(panel("rule"))
 
         def volume(title, letter, drive, stored, step):
             if drive is None:
                 return None
-            storage.addWidget(label(title.upper()+'   /   '+letter+':', 'kicker'))
+            storage.addWidget(label(title.upper() + "   /   " + letter + ":", "kicker"))
             if not drive.maximum:
-                note(storage, f'{drive.default} MB (fixed)' if drive.default else 'Set by firmware')
+                if drive.default:
+                    note(storage, f"{drive.default} MB (fixed)")
+                else:
+                    note(storage, "Set by firmware")
                 return None
             row = Allocation(self, drive.default, drive.minimum, drive.maximum, step, stored)
-            row.amount.setAccessibleName(title+' in megabytes')
+            row.amount.setAccessibleName(title + " in megabytes")
             storage.addLayout(row)
-            note(storage, f'{drive.minimum}–{drive.maximum} MB')
+            note(storage, f"{drive.minimum}–{drive.maximum} MB")
             return row
 
-        c, e = memory.storage_layout(phone)
-        self.internal = volume('Internal storage', 'C', c, self.initial[2], 16)
-        if c and e:
-            storage.addWidget(panel('rule'))
-        self.external = volume('External storage', 'E', e, self.initial[3], 16 if phone.legacy else 32)
+        internalStorage, externalStorage = memory.storageLayout(phone)
+        self.internal = volume("Internal storage", "C", internalStorage, self.initial[2], 16)
+        if internalStorage and externalStorage:
+            storage.addWidget(panel("rule"))
+        if phone.legacy:
+            minimumSize = 16
+        else:
+            minimumSize = 32
+        self.external = volume(
+            "External storage", "E", externalStorage, self.initial[3], minimumSize
+        )
         storage.addStretch()
         if self.internal or self.external:
-            note(storage, 'Each size uses a separate volume at next boot. Select the previous size to return to its files.')
-        footer = panel('resourceFoot')
+            note(
+                storage,
+                "Each size uses a separate volume at next boot. Select the previous size to return to its files.",
+            )
+        footer = panel("resourceFoot")
         actions = QHBoxLayout(footer)
         actions.setContentsMargins(18, 12, 18, 12)
         actions.addWidget(self.panel.message, 1)
-        actions.addWidget(button('Close', self.reject, 'subtle'))
-        self.save_button = button('Save', self.commit, 'primary')
-        self.save_button.setMinimumWidth(88)
-        actions.addWidget(self.save_button)
+        actions.addWidget(button("Close", self.reject, "subtle"))
+        self.saveButton = button("Save", self.commit, "primary")
+        self.saveButton.setMinimumWidth(88)
+        actions.addWidget(self.saveButton)
         outer.addWidget(footer)
         for control in self.findChildren(QPushButton):
             control.setAutoDefault(False)
 
     def bind(self, worker):
-        if worker and (worker.stopping or worker.action != 'run' or worker.model != self.phone):
+        if worker and (worker.stopping or worker.action != "run" or worker.model != self.phone):
             worker = None
         self.panel.bind(worker)
-        self.save_button.setText('Apply' if worker else 'Save')
+        if worker:
+            self.saveButton.setText("Apply")
+        else:
+            self.saveButton.setText("Save")
 
     def showEvent(self, event):
         super().showEvent(event)
-        self.bind(getattr(self.parent(), 'worker', None))
+        self.bind(getattr(self.parent(), "worker", None))
 
     def hideEvent(self, event):
         self.bind(None)
         super().hideEvent(event)
 
-    def storage_values(self):
-        return tuple(row.value() if row is not None else 0 for row in (self.internal, self.external))
+    def storageValues(self):
+        storageSizes = []
+        for row in (self.internal, self.external):
+            if row is not None:
+                storageSizes.append(row.value())
+            else:
+                storageSizes.append(0)
+        return tuple(storageSizes)
 
     def commit(self):
-        values = (self.board.value() if self.board else 0, self.engine.value(), *self.storage_values())
+        if self.board:
+            boardSize = self.board.value()
+        else:
+            boardSize = 0
+        values = (
+            boardSize,
+            self.engine.value(),
+            *self.storageValues(),
+        )
         controls = self.panel.settings()
-        if self.initial != values or self.initial_controls != controls:
+        if self.initial != values or self.initialControls != controls:
             try:
                 # A second phone can change the shared engine preference while this window is open.
-                engine = values[1] if values[1] != self.initial[1] else memory.engine_mb()
+                if values[1] != self.initial[1]:
+                    engine = values[1]
+                else:
+                    engine = memory.engineMb()
                 memory.save(self.phone, values[0], engine, *values[2:], controls=controls)
-            except (OSError, ValueError) as exc:
-                QMessageBox.warning(self, 'Resources', 'Could not save settings.\n' + str(exc))
+            except (OSError, ValueError) as errorDetails:
+                QMessageBox.warning(
+                    self, "Resources", "Could not save settings.\n" + str(errorDetails)
+                )
                 return
         worker = self.panel.worker
         if not worker:
             self.accept()
             return
         feedback = []
-        if (values[0] != self.initial[0] or values[2:] != self.initial[2:] or
-                controls['graphics'] != self.initial_controls['graphics']):
-            feedback.append('Restart the phone for hardware changes.')
+        if (
+            values[0] != self.initial[0]
+            or values[2:] != self.initial[2:]
+            or controls["graphics"] != self.initialControls["graphics"]
+        ):
+            feedback.append("Restart the phone for hardware changes.")
         if values[1] != self.initial[1]:
-            feedback.append('Reopen the emulator for engine RAM.')
+            feedback.append("Reopen the emulator for engine RAM.")
         self.initial = values
-        self.initial_controls = controls
-        self.panel.end_preview(applying=controls)
-        worker.apply_resources(controls)
-        self.panel.message.setText(' '.join(feedback) or 'Settings saved')
+        self.initialControls = controls
+        self.panel.endPreview(applying=controls)
+        worker.applyResources(controls)
+        self.panel.message.setText(" ".join(feedback) or "Settings saved")
 
 
 MemoryDialog = ResourcesDialog

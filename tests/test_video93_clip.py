@@ -1,14 +1,15 @@
 """Exercise the native recorder with an in-memory Symbian file server."""
-from pathlib import Path
+
 import json
 import shutil
 import struct
 import subprocess
 import tempfile
 import unittest
+from pathlib import Path
 
-HEADER = Path(__file__).resolve().parents[1] / 'guest/video93_clip.h'
-CXX = shutil.which('g++') or shutil.which('clang++')
+HEADER = Path(__file__).resolve().parents[1] / "guest/video93_clip.h"
+CXX = shutil.which("g++") or shutil.which("clang++")
 
 SHIM = r"""
 #include <cassert>
@@ -120,58 +121,79 @@ int main() {
 
 def frame():
     """A flat 640x480 grayscale JPEG with one zero DC and one EOB code per block."""
+
     def marker(tag, data):
-        return struct.pack('>BBH', 255, tag, len(data)+2)+data
-    table = bytes([1])+bytes(16)
-    return (b'\xff\xd8'+marker(219, bytes(1)+bytes([1])*64)
-            + marker(192, bytes.fromhex('08 01e0 0280 01 01 11 00'))
-            + marker(196, bytes(1)+table+b'\x10'+table)
-            + marker(218, bytes.fromhex('01 01 00 00 3f 00'))
-            + bytes(640*480//256)+b'\xff\xd9')
+        return struct.pack(">BBH", 255, tag, len(data) + 2) + data
+
+    table = bytes([1]) + bytes(16)
+    return (
+        b"\xff\xd8"
+        + marker(219, bytes(1) + bytes([1]) * 64)
+        + marker(192, bytes.fromhex("08 01e0 0280 01 01 11 00"))
+        + marker(196, bytes(1) + table + b"\x10" + table)
+        + marker(218, bytes.fromhex("01 01 00 00 3f 00"))
+        + bytes(640 * 480 // 256)
+        + b"\xff\xd9"
+    )
 
 
-def render(tmp):
-    (tmp / 'e32base.h').write_text(SHIM)
-    (tmp / 'f32file.h').touch()
-    (tmp / 'test.cpp').write_text(HARNESS)
-    (tmp / 'frame.jpg').write_bytes(frame())
-    exe = tmp / 'test.exe'
-    subprocess.run([CXX, '-std=c++98', '-I', tmp, '-I', HEADER.parent,
-                    tmp / 'test.cpp', '-o', exe], check=True, timeout=30)
-    subprocess.run([exe], cwd=tmp, check=True, timeout=10)
-    return tmp / 'clip.mp4'
+def render(temporaryPath):
+    (temporaryPath / "e32base.h").write_text(SHIM)
+    (temporaryPath / "f32file.h").touch()
+    (temporaryPath / "test.cpp").write_text(HARNESS)
+    (temporaryPath / "frame.jpg").write_bytes(frame())
+    exe = temporaryPath / "test.exe"
+    subprocess.run(
+        [
+            CXX,
+            "-std=c++98",
+            "-I",
+            temporaryPath,
+            "-I",
+            HEADER.parent,
+            temporaryPath / "test.cpp",
+            "-o",
+            exe,
+        ],
+        check=True,
+        timeout=30,
+    )
+    subprocess.run([exe], cwd=temporaryPath, check=True, timeout=10)
+    return temporaryPath / "clip.mp4"
 
 
 class VideoClip(unittest.TestCase):
-    @unittest.skipUnless(CXX, 'A C++ compiler is needed for the native writer test')
-    def test_record_limit_and_variable_frame_timing(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            path = render(Path(tmp))
+    @unittest.skipUnless(CXX, "A C++ compiler is needed for the native writer test")
+    def testRecordLimitAndVariableFrameTiming(self):
+        with tempfile.TemporaryDirectory() as temporaryPath:
+            path = render(Path(temporaryPath))
             data = path.read_bytes()
-            self.assertEqual(data[4:12], b'ftypisom')
-            self.assertEqual(data[28:32], b'mdat')
-            self.assertEqual(data[32:32+100*len(frame())], frame()*100)
+            self.assertEqual(data[4:12], b"ftypisom")
+            self.assertEqual(data[28:32], b"mdat")
+            self.assertEqual(data[32 : 32 + 100 * len(frame())], frame() * 100)
 
-            def boxes(pos, end):
-                while pos < end:
-                    size, tag = struct.unpack_from('>I4s', data, pos)
+            def boxes(position, end):
+                while position < end:
+                    size, tag = struct.unpack_from(">I4s", data, position)
                     self.assertGreaterEqual(size, 8)
-                    if tag in (b'moov', b'trak', b'mdia', b'minf', b'stbl', b'dinf'):
-                        boxes(pos+8, pos+size)
-                    pos += size
-                self.assertEqual(pos, end)
+                    if tag in (b"moov", b"trak", b"mdia", b"minf", b"stbl", b"dinf"):
+                        boxes(position + 8, position + size)
+                    position = position + size
+                self.assertEqual(position, end)
+
             boxes(0, len(data))
-            pos = data.index(b'stts')+8
-            self.assertEqual(struct.unpack_from('>IIIII', data, pos), (100, 1, 101, 1, 99))
-            if shutil.which('ffprobe'):
-                output = subprocess.check_output(['ffprobe', '-v', 'error', '-show_streams',
-                                                  '-of', 'json', path], timeout=15)
-                stream, = json.loads(output)['streams']
-                self.assertEqual(stream['codec_name'], 'mjpeg')
-                self.assertEqual((stream['width'], stream['height']), (640, 480))
-                self.assertEqual(float(stream['duration']), 10.0)
-                self.assertEqual(int(stream['nb_frames']), 100)
+            position = data.index(b"stts") + 8
+            self.assertEqual(struct.unpack_from(">IIIII", data, position), (100, 1, 101, 1, 99))
+            if shutil.which("ffprobe"):
+                output = subprocess.check_output(
+                    ["ffprobe", "-v", "error", "-show_streams", "-of", "json", path], timeout=15
+                )
+                (stream,) = json.loads(output)["streams"]
+                self.assertEqual(stream["codec_name"], "mjpeg")
+                self.assertEqual((stream["width"], stream["height"]), (640, 480))
+                self.assertEqual(float(stream["duration"]), 10.0)
+                self.assertEqual(int(stream["nb_frames"]), 100)
 
 
-if __name__ == '__main__':
+if __name__ == "__main__":
     unittest.main()

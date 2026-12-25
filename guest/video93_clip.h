@@ -7,170 +7,381 @@
 // One silent ISO media video track. Each 640x480 JPEG is a sync sample.
 // Use a single contiguous chunk so the index costs just 8 RAM bytes/frame.
 class CVideo93Clip : public CBase
-    {
+{
 public:
-    static CVideo93Clip* NewL(const TDesC& requestedPath, TInt maxBytes)
+    static CVideo93Clip* NewL(const TDesC& requestedPath, TInt maximumBytes)
+    {
+        if (!requestedPath.Length() || requestedPath.Length() > KMaxFileName)
         {
-        if (!requestedPath.Length() || requestedPath.Length()>KMaxFileName)
             User::Leave(KErrBadName);
-        CVideo93Clip* clip=new(ELeave) CVideo93Clip;
-        clip->iPath.Copy(requestedPath);
-        clip->iMax=maxBytes>0 ? maxBytes : KMaxTInt;
-        return clip;
         }
+        CVideo93Clip* clip = new (ELeave) CVideo93Clip;
+        clip->iPath.Copy(requestedPath);
+        if (maximumBytes > 0)
+        {
+            clip->iMaximumBytes = maximumBytes;
+        }
+        else
+        {
+            clip->iMaximumBytes = KMaxTInt;
+        }
+        return clip;
+    }
 
     ~CVideo93Clip()
-        {
+    {
         // Only a file opened exclusively and verified empty can reach this path.
-        if (iActive) iFile.SetSize(0);
+        if (iFilePending)
+        {
+            iFile.SetSize(0);
+        }
         iFile.Close();
-        if (iActive && iCreated) iFs.Delete(iPath);
+        if (iFilePending && iCreatedFile)
+        {
+            iFileServer.Delete(iPath);
+        }
         // Symbian 9.1 predates RFs::Close. Use the original session API.
-        iFs.RSessionBase::Close();
-        iFrames.Close();
-        }
+        iFileServer.RSessionBase::Close();
+        iSamples.Close();
+    }
 
-    void AppendL(const TDesC8& jpeg, TUint32 elapsedMs)
+    void AppendL(const TDesC8& jpeg, TUint32 elapsedMilliseconds)
+    {
+        if (iFinalized || iWriteFailed)
         {
-        if (iFinished || iFailed) User::Leave(KErrNotReady);
-        const TInt size=jpeg.Length();
-        if (size<4 || jpeg[0]!=255 || jpeg[1]!=216 ||
-            jpeg[size-2]!=255 || jpeg[size-1]!=217)
+            User::Leave(KErrNotReady);
+        }
+        const TInt jpegBytes = jpeg.Length();
+        if (jpegBytes < 4 || jpeg[0] != 0xff || jpeg[1] != 0xd8 || jpeg[jpegBytes - 2] != 0xff ||
+            jpeg[jpegBytes - 1] != 0xd9)
+        {
             User::Leave(KErrCorrupt);
-        const TInt count=iFrames.Count();
-        // Preflight the complete movie, including index growth and the mdat header.
-        if (elapsedMs>=0x7fffffffU || count>=((iMax-KData-KMovie)/12) ||
-            size>iMax-KData-KMovie-12*(count+1)-iBytes)
-            User::Leave(KErrOverflow);
-        if (!iActive) OpenL();
-        TSample sample;
-        sample.iSize=size;
-        sample.iStart=count ? elapsedMs : 0;
-        if (count && sample.iStart<=iFrames[count-1].iStart)
-            sample.iStart=iFrames[count-1].iStart+1;
-        if (sample.iStart>=0x7fffffffU) User::Leave(KErrOverflow);
-        User::LeaveIfError(iFrames.Append(sample));
-        TInt err=iFile.Write(jpeg);
-        if (err!=KErrNone)
-            {
-            iFrames.Remove(count);
-            iFailed=ETrue;
-            User::Leave(err);
-            }
-        iBytes+=size;
         }
+        const TInt sampleCount = iSamples.Count();
+        const TInt payloadBudget = iMaximumBytes - KMediaDataOffset - KMovieHeaderBytes;
 
-    void FinishL(TUint32 elapsedMs)
+        // Preflight the complete movie, including index growth and the mdat header.
+        if (elapsedMilliseconds >= 0x7fffffffU ||
+            sampleCount >= payloadBudget / KSampleIndexBytes ||
+            jpegBytes > payloadBudget - KSampleIndexBytes * (sampleCount + 1) - iJpegBytes)
         {
-        if (iFinished) return;
-        const TInt count=iFrames.Count();
-        if (!count) User::Leave(KErrNotReady);
-        iFailed=ETrue;
-        TUint32 last=iFrames[count-1].iStart;
-        TUint32 duration=elapsedMs>last ? elapsedMs : last+1;
-        TInt position=KData+iBytes;
-        User::LeaveIfError(iFile.Seek(ESeekStart,position));
-        iBuffer.Zero();
-        MovieL(duration);
-        FlushL();
-        User::LeaveIfError(iFile.SetSize(KData+iBytes+KMovie+12*count));
-        position=KData-8;
-        User::LeaveIfError(iFile.Seek(ESeekStart,position));
-        Box(iBytes+8,"mdat");
-        FlushL();
-        User::LeaveIfError(iFile.Flush());
-        iActive=EFalse;
-        iFinished=ETrue;
-        iFile.Close();
+            User::Leave(KErrOverflow);
         }
+        if (!iFilePending)
+        {
+            openFileL();
+        }
+        TSample sample;
+        sample.iSizeBytes = jpegBytes;
+        sample.iStartMilliseconds = 0;
+        if (sampleCount)
+        {
+            const TUint32 previousStartMilliseconds = iSamples[sampleCount - 1].iStartMilliseconds;
+            sample.iStartMilliseconds = elapsedMilliseconds;
+            if (sample.iStartMilliseconds <= previousStartMilliseconds)
+            {
+                sample.iStartMilliseconds = previousStartMilliseconds + 1;
+            }
+        }
+        if (sample.iStartMilliseconds >= 0x7fffffffU)
+        {
+            User::Leave(KErrOverflow);
+        }
+        User::LeaveIfError(iSamples.Append(sample));
+        TInt fileError = iFile.Write(jpeg);
+        if (fileError != KErrNone)
+        {
+            iSamples.Remove(sampleCount);
+            iWriteFailed = ETrue;
+            User::Leave(fileError);
+        }
+        iJpegBytes = iJpegBytes + jpegBytes;
+    }
+
+    void FinishL(TUint32 elapsedMilliseconds)
+    {
+        if (iFinalized)
+        {
+            return;
+        }
+        const TInt sampleCount = iSamples.Count();
+        if (!sampleCount)
+        {
+            User::Leave(KErrNotReady);
+        }
+        iWriteFailed = ETrue;
+        const TUint32 lastStartMilliseconds = iSamples[sampleCount - 1].iStartMilliseconds;
+        TUint32 durationMilliseconds = elapsedMilliseconds;
+        if (durationMilliseconds <= lastStartMilliseconds)
+        {
+            durationMilliseconds = lastStartMilliseconds + 1;
+        }
+        TInt filePosition = KMediaDataOffset + iJpegBytes;
+        User::LeaveIfError(iFile.Seek(ESeekStart, filePosition));
+        iHeaderBuffer.Zero();
+        writeMovieL(durationMilliseconds);
+        flushHeadersL();
+        User::LeaveIfError(iFile.SetSize(KMediaDataOffset + iJpegBytes + KMovieHeaderBytes +
+                                         KSampleIndexBytes * sampleCount));
+        filePosition = KMediaDataOffset - KBoxHeaderBytes;
+        User::LeaveIfError(iFile.Seek(ESeekStart, filePosition));
+        writeBoxHeaderL(iJpegBytes + KBoxHeaderBytes, "mdat");
+        flushHeadersL();
+        User::LeaveIfError(iFile.Flush());
+        iFilePending = EFalse;
+        iFinalized = ETrue;
+        iFile.Close();
+    }
 
 private:
     // ftyp + mdat header, then the fixed part of moov (stts and stsz add 12/sample).
-    enum { KData=32, KMovie=547 };
-    struct TSample { TUint32 iStart; TInt iSize; };
+    enum
+    {
+        KMediaDataOffset = 32,
+        KMovieHeaderBytes = 547,
+        KSampleIndexBytes = 12,
+        KBoxHeaderBytes = 8,
+        KFrameWidth = 640,
+        KFrameHeight = 480,
+        KMillisecondsPerSecond = 1000
+    };
 
-    void OpenL()
+    struct TSample
+    {
+        TUint32 iStartMilliseconds;
+        TInt iSizeBytes;
+    };
+
+    void openFileL()
+    {
+        User::LeaveIfError(iFileServer.Connect());
+        const TUint openMode = EFileWrite | EFileShareExclusive;
+        TInt fileError = iFile.Open(iFileServer, iPath, openMode);
+        if (fileError == KErrNotFound)
         {
-        User::LeaveIfError(iFs.Connect());
-        const TUint mode=EFileWrite|EFileShareExclusive;
-        TInt err=iFile.Open(iFs,iPath,mode);
-        if (err==KErrNotFound)
-            {
-            User::LeaveIfError(iFile.Create(iFs,iPath,mode));
-            iCreated=ETrue;
-            }
+            User::LeaveIfError(iFile.Create(iFileServer, iPath, openMode));
+            iCreatedFile = ETrue;
+        }
         else
+        {
+            User::LeaveIfError(fileError);
+            TInt sizeBytes;
+            User::LeaveIfError(iFile.Size(sizeBytes));
+            if (sizeBytes)
             {
-            User::LeaveIfError(err);
-            TInt size;
-            User::LeaveIfError(iFile.Size(size));
-            if (size) User::Leave(KErrAlreadyExists);
+                User::Leave(KErrAlreadyExists);
             }
-        iActive=ETrue;
-        Box(24,"ftyp"); Code("isom"); U32(512); Code("isom"); Code("mp41");
-        Box(8,"mdat");
-        FlushL();
+        }
+        iFilePending = ETrue;
+        writeBoxHeaderL(24, "ftyp");
+        writeFourCharacterCodeL("isom");
+        writeUint32L(512);
+        writeFourCharacterCodeL("isom");
+        writeFourCharacterCodeL("mp41");
+        writeBoxHeaderL(KBoxHeaderBytes, "mdat");
+        flushHeadersL();
+    }
+
+    void flushHeadersL()
+    {
+        User::LeaveIfError(iFile.Write(iHeaderBuffer));
+        iHeaderBuffer.Zero();
+    }
+
+    void writeByteL(TUint value)
+    {
+        if (iHeaderBuffer.Length() == iHeaderBuffer.MaxLength())
+        {
+            flushHeadersL();
+        }
+        iHeaderBuffer.Append(TUint8(value));
+    }
+
+    void writeUint16L(TUint value)
+    {
+        writeByteL(value >> 8);
+        writeByteL(value);
+    }
+
+    void writeUint32L(TUint32 value)
+    {
+        writeUint16L(value >> 16);
+        writeUint16L(value);
+    }
+
+    void writeZeroBytesL(TInt byteCount)
+    {
+        while (byteCount > 0)
+        {
+            writeByteL(0);
+            byteCount = byteCount - 1;
+        }
+    }
+
+    void writeFourCharacterCodeL(const char* boxType)
+    {
+        for (TInt characterIndex = 0; characterIndex < 4; characterIndex = characterIndex + 1)
+        {
+            writeByteL(boxType[characterIndex]);
+        }
+    }
+
+    void writeBoxHeaderL(TInt sizeBytes, const char* boxType)
+    {
+        writeUint32L(sizeBytes);
+        writeFourCharacterCodeL(boxType);
+    }
+
+    void writeFullBoxHeaderL(TInt sizeBytes, const char* boxType, TUint flags = 0)
+    {
+        writeBoxHeaderL(sizeBytes, boxType);
+        writeUint32L(flags);
+    }
+
+    void writeIdentityMatrixL()
+    {
+        writeUint32L(65536);
+        writeZeroBytesL(12);
+        writeUint32L(65536);
+        writeZeroBytesL(12);
+        writeUint32L(0x40000000);
+    }
+
+    void writeMovieL(TUint32 durationMilliseconds)
+    {
+        const TInt sampleCount = iSamples.Count();
+        const TInt indexBytes = KSampleIndexBytes * sampleCount;
+        writeBoxHeaderL(KMovieHeaderBytes + indexBytes, "moov");
+        writeMovieHeaderL(durationMilliseconds);
+        writeBoxHeaderL(431 + indexBytes, "trak");
+        writeTrackHeaderL(durationMilliseconds);
+        writeMediaInfoL(durationMilliseconds, indexBytes);
+        writeSampleTableL(durationMilliseconds, sampleCount, indexBytes);
+    }
+
+    void writeMovieHeaderL(TUint32 durationMilliseconds)
+    {
+        writeFullBoxHeaderL(108, "mvhd");
+        writeZeroBytesL(8);
+        writeUint32L(KMillisecondsPerSecond);
+        writeUint32L(durationMilliseconds);
+        writeUint32L(65536);
+        writeUint16L(256);
+        writeZeroBytesL(10);
+        writeIdentityMatrixL();
+        writeZeroBytesL(24);
+        writeUint32L(2);
+    }
+
+    void writeTrackHeaderL(TUint32 durationMilliseconds)
+    {
+        writeFullBoxHeaderL(92, "tkhd", 7);
+        writeZeroBytesL(8);
+        writeUint32L(1);
+        writeUint32L(0);
+        writeUint32L(durationMilliseconds);
+        writeZeroBytesL(16);
+        writeIdentityMatrixL();
+        writeUint32L(KFrameWidth << 16);
+        writeUint32L(KFrameHeight << 16);
+    }
+
+    void writeMediaInfoL(TUint32 durationMilliseconds, TInt indexBytes)
+    {
+        writeBoxHeaderL(331 + indexBytes, "mdia");
+        writeFullBoxHeaderL(32, "mdhd");
+        writeZeroBytesL(8);
+        writeUint32L(KMillisecondsPerSecond);
+        writeUint32L(durationMilliseconds);
+        writeUint16L(0x55c4);
+        writeUint16L(0);
+
+        writeFullBoxHeaderL(33, "hdlr");
+        writeUint32L(0);
+        writeFourCharacterCodeL("vide");
+        writeZeroBytesL(13);
+
+        writeBoxHeaderL(258 + indexBytes, "minf");
+        writeFullBoxHeaderL(20, "vmhd", 1);
+        writeZeroBytesL(8);
+        writeBoxHeaderL(36, "dinf");
+        writeFullBoxHeaderL(28, "dref");
+        writeUint32L(1);
+        writeFullBoxHeaderL(12, "url ", 1);
+    }
+
+    void writeSampleTableL(TUint32 durationMilliseconds, TInt sampleCount, TInt indexBytes)
+    {
+        writeBoxHeaderL(194 + indexBytes, "stbl");
+        writeSampleDescriptionL();
+        writeSampleDurationsL(durationMilliseconds, sampleCount);
+
+        // All JPEGs form a single chunk starting immediately after the mdat header.
+        writeFullBoxHeaderL(28, "stsc");
+        writeUint32L(1);
+        writeUint32L(1);
+        writeUint32L(sampleCount);
+        writeUint32L(1);
+
+        writeFullBoxHeaderL(20 + 4 * sampleCount, "stsz");
+        writeUint32L(0);
+        writeUint32L(sampleCount);
+        for (TInt sampleIndex = 0; sampleIndex < sampleCount; sampleIndex = sampleIndex + 1)
+        {
+            writeUint32L(iSamples[sampleIndex].iSizeBytes);
         }
 
-    void FlushL()
-        {
-        User::LeaveIfError(iFile.Write(iBuffer));
-        iBuffer.Zero();
-        }
-    void Byte(TUint v)
-        {
-        if (iBuffer.Length()==iBuffer.MaxLength()) FlushL();
-        iBuffer.Append(TUint8(v));
-        }
-    void U16(TUint v) { Byte(v>>8); Byte(v); }
-    void U32(TUint32 v) { U16(v>>16); U16(v); }
-    void Zeros(TInt n) { while (n-->0) Byte(0); }
-    void Code(const char* type) { for (TInt i=0;i<4;i++) Byte(type[i]); }
-    void Box(TInt size,const char* type) { U32(size); Code(type); }
-    void Full(TInt size,const char* type,TUint flags=0) { Box(size,type); U32(flags); }
-    void Matrix()
-        {
-        U32(65536); Zeros(12); U32(65536); Zeros(12); U32(0x40000000);
-        }
+        writeFullBoxHeaderL(20, "stco");
+        writeUint32L(1);
+        writeUint32L(KMediaDataOffset);
+    }
 
-    void MovieL(TUint32 duration)
+    void writeSampleDescriptionL()
+    {
+        writeFullBoxHeaderL(102, "stsd");
+        writeUint32L(1);
+        writeBoxHeaderL(86, "jpeg");
+        writeZeroBytesL(6);
+        writeUint16L(1);
+        writeZeroBytesL(16);
+        writeUint16L(KFrameWidth);
+        writeUint16L(KFrameHeight);
+        writeUint32L(72 << 16);
+        writeUint32L(72 << 16);
+        writeUint32L(0);
+        writeUint16L(1);
+        writeZeroBytesL(32);
+        writeUint16L(24);
+        writeUint16L(65535);
+    }
+
+    void writeSampleDurationsL(TUint32 durationMilliseconds, TInt sampleCount)
+    {
+        writeFullBoxHeaderL(16 + 8 * sampleCount, "stts");
+        writeUint32L(sampleCount);
+        for (TInt sampleIndex = 0; sampleIndex < sampleCount; sampleIndex = sampleIndex + 1)
         {
-        const TInt n=iFrames.Count(), index=12*n;
-        Box(KMovie+index,"moov");
-        Full(108,"mvhd"); Zeros(8); U32(1000); U32(duration);
-        U32(65536); U16(256); Zeros(10); Matrix(); Zeros(24); U32(2);
-        Box(431+index,"trak");
-        Full(92,"tkhd",7); Zeros(8); U32(1); U32(0); U32(duration);
-        Zeros(16); Matrix(); U32(640<<16); U32(480<<16);
-        Box(331+index,"mdia");
-        Full(32,"mdhd"); Zeros(8); U32(1000); U32(duration); U16(0x55c4); U16(0);
-        Full(33,"hdlr"); U32(0); Code("vide"); Zeros(13);
-        Box(258+index,"minf");
-        Full(20,"vmhd",1); Zeros(8);
-        Box(36,"dinf"); Full(28,"dref"); U32(1); Full(12,"url ",1);
-        Box(194+index,"stbl");
-        Full(102,"stsd"); U32(1);
-        Box(86,"jpeg"); Zeros(6); U16(1); Zeros(16); U16(640); U16(480);
-        U32(72<<16); U32(72<<16); U32(0); U16(1); Zeros(32); U16(24); U16(65535);
-        Full(16+8*n,"stts"); U32(n);
-        for (TInt i=0;i<n;++i)
+            TUint32 endMilliseconds = durationMilliseconds;
+            if (sampleIndex + 1 < sampleCount)
             {
-            TUint32 end=i+1<n ? iFrames[i+1].iStart : duration;
-            U32(1); U32(end-iFrames[i].iStart);
+                endMilliseconds = iSamples[sampleIndex + 1].iStartMilliseconds;
             }
-        Full(28,"stsc"); U32(1); U32(1); U32(n); U32(1);
-        Full(20+4*n,"stsz"); U32(0); U32(n);
-        for (TInt i=0;i<n;++i) U32(iFrames[i].iSize);
-        Full(20,"stco"); U32(1); U32(KData);
+            writeUint32L(1);
+            writeUint32L(endMilliseconds - iSamples[sampleIndex].iStartMilliseconds);
         }
+    }
 
     TFileName iPath;
-    RFs iFs;
+    RFs iFileServer;
     RFile iFile;
-    RArray<TSample> iFrames;
-    TBuf8<1024> iBuffer;
-    TInt iMax,iBytes;
-    TBool iActive,iCreated,iFailed,iFinished;
-    };
+    RArray<TSample> iSamples;
+    TBuf8<1024> iHeaderBuffer;
+    TInt iMaximumBytes;
+    TInt iJpegBytes;
+    TBool iFilePending;
+    TBool iCreatedFile;
+    TBool iWriteFailed;
+    TBool iFinalized;
+};
 
 #endif

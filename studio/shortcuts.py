@@ -1,42 +1,59 @@
 """One source of truth for keyboard routing, help and customization."""
+
 import json
+
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QKeySequence
-from PySide6.QtWidgets import (QAbstractItemView, QDialog, QHBoxLayout, QHeaderView, QLineEdit, QMessageBox,
-                               QTreeWidget, QTreeWidgetItem, QVBoxLayout)
+from PySide6.QtWidgets import (
+    QAbstractItemView,
+    QDialog,
+    QHBoxLayout,
+    QHeaderView,
+    QLineEdit,
+    QMessageBox,
+    QTreeWidget,
+    QTreeWidgetItem,
+    QVBoxLayout,
+)
+
 from .design import button, label
-from .keymap import KEYS, GROUPS, FLIP_KEYS, supported
+from .keymap import FLIP_KEYS, GROUPS, KEYS, supported
 
 
 def _available(phone, action):
     if action in FLIP_KEYS.values():
-        return phone.board_code == 'RM-55'
-    return action in KEYS and action != 'display' and supported(phone, action)
+        return phone.boardCode == "RM-55"
+    return action in KEYS and action != "display" and supported(phone, action)
 
 
 def _assignable(key):
-    return (type(key) is int and 0 < key < int(Qt.Key_unknown) and
-            key not in (Qt.Key_Control, Qt.Key_Alt, Qt.Key_Meta, Qt.Key_Tab, Qt.Key_Backtab))
+    return (
+        type(key) is int
+        and 0 < key < int(Qt.Key_unknown)
+        and key not in (Qt.Key_Control, Qt.Key_Alt, Qt.Key_Meta, Qt.Key_Tab, Qt.Key_Backtab)
+    )
 
 
 def defaults(phone, common, e72, n93):
     table = {int(key): action for key, action in common.items()}
-    if phone.board_code == 'RM-55':
-        table.update({int(k): FLIP_KEYS[v] for k, v in n93.items()})
-    if phone.board_code == 'RM-807':
-        table[int(Qt.Key_F13)] = 'lock'
-    if phone.board_code == 'RM-530':
-        table.update({int(k): v for k, v in e72.items()})
-    if not supported(phone, 'f6') and supported(phone, 'ret'):
-        table[int(Qt.Key_Return)] = table[int(Qt.Key_Enter)] = 'ret'
+    if phone.boardCode == "RM-55":
+        table.update(
+            {int(shortcutKey): FLIP_KEYS[boundAction] for shortcutKey, boundAction in n93.items()}
+        )
+    if phone.boardCode == "RM-807":
+        table[int(Qt.Key_F13)] = "lock"
+    if phone.boardCode == "RM-530":
+        table.update({int(shortcutKey): boundAction for shortcutKey, boundAction in e72.items()})
+    if not supported(phone, "f6") and supported(phone, "ret"):
+        table[int(Qt.Key_Return)] = table[int(Qt.Key_Enter)] = "ret"
     return {key: action for key, action in table.items() if _available(phone, action)}
 
 
 def _keys(mapping, action):
-    return [k for k, value in mapping.items() if value == action]
+    return [shortcutKey for shortcutKey, value in mapping.items() if value == action]
 
 
-def save_map(settings, phone, base, bindings):
+def saveMap(settings, phone, base, bindings):
     # Persist changed actions, including an explicit empty list for an action
     # that lost its last key. Otherwise a later reassignment revives it.
     changed = {}
@@ -44,7 +61,7 @@ def save_map(settings, phone, base, bindings):
         keys = _keys(bindings, action)
         if set(keys) != set(_keys(base, action)):
             changed[action] = keys
-    name = 'keys/' + phone.id
+    name = "keys/" + phone.profileId
     if changed:
         settings.setValue(name, json.dumps(changed))
     else:
@@ -52,9 +69,9 @@ def save_map(settings, phone, base, bindings):
     settings.sync()
 
 
-def load_map(settings, phone, base):
+def loadMap(settings, phone, base):
     try:
-        custom = json.loads(settings.value('keys/' + phone.id, '{}'))
+        custom = json.loads(settings.value("keys/" + phone.profileId, "{}"))
         if not isinstance(custom, dict):
             return base.copy()
     except (ValueError, TypeError):
@@ -65,57 +82,76 @@ def load_map(settings, phone, base):
             continue
         if type(keys) is int:  # Previous single-key settings
             keys = [keys]
-        if not isinstance(keys, list) or not all(_assignable(k) and k not in valid for k in keys):
+        if not isinstance(keys, list) or not all(
+            _assignable(shortcutKey) and shortcutKey not in valid for shortcutKey in keys
+        ):
             continue
         overridden.add(action)
         valid.update(dict.fromkeys(keys, action))
-    return {**{k: v for k, v in base.items() if v not in overridden}, **valid}
+    return {
+        **{
+            shortcutKey: boundAction
+            for shortcutKey, boundAction in base.items()
+            if boundAction not in overridden
+        },
+        **valid,
+    }
 
 
-def key_names(mapping, action):
-    return '  /  '.join(QKeySequence(key).toString(QKeySequence.NativeText)
-                        for key, value in mapping.items() if value == action)
+def keyNames(mapping, action):
+    return "  /  ".join(
+        QKeySequence(key).toString(QKeySequence.NativeText)
+        for key, value in mapping.items()
+        if value == action
+    )
 
 
 class KeyboardDialog(QDialog):
     def __init__(self, host, edit=False):
         super().__init__(host)
-        self.setWindowTitle('Keyboard mapping' if edit else 'Keyboard shortcuts')
+        if edit:
+            self.setWindowTitle("Keyboard mapping")
+        else:
+            self.setWindowTitle("Keyboard shortcuts")
         self.resize(550, 595)
         self.setMinimumSize(420, 355)
         self.host = host
-        self.base = host.workspace.default_keys
+        self.base = host.workspace.defaultKeys
         self.bindings = host.workspace.keys.copy()
         self.capturing = None
-        self.shift_held = False
+        self.shiftHeld = False
         self.rows = {}
         self.edit = edit
         body = QVBoxLayout(self)
         body.setContentsMargins(20, 18, 20, 16)
         body.setSpacing(12)
-        body.addWidget(label(host.phone.display_name, 'title'))
+        body.addWidget(label(host.phone.displayName, "title"))
         self.search = search = QLineEdit()
-        search.setPlaceholderText('Find a command or key')
+        search.setPlaceholderText("Find a command or key")
         search.setClearButtonEnabled(True)
         body.addWidget(search)
         self.tree = tree = QTreeWidget()
-        tree.setHeaderLabels(['Action', 'Keyboard'])
+        tree.setHeaderLabels(["Action", "Keyboard"])
         tree.header().setSectionResizeMode(0, QHeaderView.Stretch)
         tree.header().setSectionResizeMode(1, QHeaderView.Stretch)
         tree.setWordWrap(True)
         tree.setRootIsDecorated(False)
         tree.setSelectionMode(QAbstractItemView.SingleSelection)
-        tree.setStyleSheet('QTreeWidget::item{padding:5px 8px;}')
+        tree.setStyleSheet("QTreeWidget::item{padding:5px 8px;}")
         body.addWidget(tree, 1)
         names = dict(KEYS)
-        names.update(f6='OK / Select', f7='Right softkey / Back')
-        names.update({k: v for v, k in FLIP_KEYS.items()})
+        names.update(f6="OK / Select", f7="Right softkey / Back")
+        names.update({shortcutKey: boundAction for boundAction, shortcutKey in FLIP_KEYS.items()})
         groups = dict(GROUPS)
-        if host.phone.board_code == 'RM-55':
-            groups['Flip'] = tuple(FLIP_KEYS.values())
+        if host.phone.boardCode == "RM-55":
+            groups["Flip"] = tuple(FLIP_KEYS.values())
         for title, commands in groups.items():
-            items = [k for k in commands if _available(host.phone, k) and
-                     (edit or k in self.bindings.values())]
+            items = [
+                shortcutKey
+                for shortcutKey in commands
+                if _available(host.phone, shortcutKey)
+                and (edit or shortcutKey in self.bindings.values())
+            ]
             if not items:
                 continue
             group = QTreeWidgetItem(tree, [title.upper()])
@@ -124,15 +160,15 @@ class KeyboardDialog(QDialog):
             font = group.font(0)
             font.setBold(True)
             group.setFont(0, font)
-            for k in items:
-                item = QTreeWidgetItem(group, [names[k]])
-                item.setData(0, Qt.UserRole, k)
-                self.rows[k] = item
+            for shortcutKey in items:
+                item = QTreeWidgetItem(group, [names[shortcutKey]])
+                item.setData(0, Qt.UserRole, shortcutKey)
+                self.rows[shortcutKey] = item
         if not edit:
-            group = QTreeWidgetItem(tree, ['EMULATOR'])
+            group = QTreeWidgetItem(tree, ["EMULATOR"])
             group.setFlags(Qt.ItemIsEnabled)
-            for act in (host.rotate_right, host.rotate_left, host.reset_rotation, host.screen_lock):
-                if act is host.screen_lock and host.phone.board_code != 'RM-807':
+            for act in (host.rotateRight, host.rotateLeft, host.resetRotation, host.screenLock):
+                if act is host.screenLock and host.phone.boardCode != "RM-807":
                     continue
                 QTreeWidgetItem(group, [act.text(), act.shortcut().toString()])
         tree.expandAll()
@@ -140,51 +176,58 @@ class KeyboardDialog(QDialog):
         search.textChanged.connect(self.filter)
         buttons = QHBoxLayout()
         if edit:
-            self.feedback = label('', 'saved')
+            self.feedback = label("", "saved")
             self.feedback.setWordWrap(True)
             self.feedback.hide()
             body.addWidget(self.feedback)
-            buttons.addWidget(button('Reset defaults', self.reset))
+            buttons.addWidget(button("Reset defaults", self.reset))
             buttons.addStretch()
-            self.assign = button('Assign key', self.capture)
+            self.assign = button("Assign key", self.capture)
             buttons.addWidget(self.assign)
-            buttons.addWidget(button('Cancel', self.reject, 'subtle'))
-            buttons.addWidget(button('Save', self.save, 'primary'))
+            buttons.addWidget(button("Cancel", self.reject, "subtle"))
+            buttons.addWidget(button("Save", self.save, "primary"))
             self.assign.setEnabled(False)
             tree.currentItemChanged.connect(self.changed)
-            tree.itemDoubleClicked.connect(lambda *_: self.capture())
+
+            def captureSelectedShortcut(*_):
+                return self.capture()
+
+            tree.itemDoubleClicked.connect(captureSelectedShortcut)
         else:
             buttons.addStretch()
-            buttons.addWidget(button('Close', self.accept, 'primary'))
+            buttons.addWidget(button("Close", self.accept, "primary"))
         body.addLayout(buttons)
 
     def changed(self, item, old):
-        self.finish_capture()
+        self.finishCapture()
         self.assign.setEnabled(bool(item and item.data(0, Qt.UserRole)))
 
-    def finish_capture(self, message=''):
+    def finishCapture(self, message=""):
         self.capturing = None
-        self.shift_held = False
-        self.assign.setText('Assign key')
+        self.shiftHeld = False
+        self.assign.setText("Assign key")
         self.feedback.setText(message)
         self.feedback.setVisible(bool(message))
 
     def refresh(self):
-        for k, item in self.rows.items():
-            names = key_names(self.bindings, k)
-            item.setText(1, names or '—')
+        for shortcutKey, item in self.rows.items():
+            names = keyNames(self.bindings, shortcutKey)
+            item.setText(1, names or "—")
             item.setToolTip(1, names)
         self.filter(self.search.text())
 
     def filter(self, text):
-        for i in range(self.tree.topLevelItemCount()):
-            group = self.tree.topLevelItem(i)
+        for index in range(self.tree.topLevelItemCount()):
+            group = self.tree.topLevelItem(index)
             shown = False
-            for j in range(group.childCount()):
-                item = group.child(j)
-                match = text.casefold() in ' '.join((group.text(0), item.text(0), item.text(1))).casefold()
+            for childIndex in range(group.childCount()):
+                item = group.child(childIndex)
+                match = (
+                    text.casefold()
+                    in " ".join((group.text(0), item.text(0), item.text(1))).casefold()
+                )
                 item.setHidden(not match)
-                shown |= match
+                shown = shown | match
             group.setHidden(not shown)
             group.setExpanded(True)
         selected = self.tree.currentItem()
@@ -193,18 +236,21 @@ class KeyboardDialog(QDialog):
 
     def capture(self):
         if self.capturing:
-            self.finish_capture()
+            self.finishCapture()
             return
         item = self.tree.currentItem()
-        self.capturing = item.data(0, Qt.UserRole) if item else None
+        if item:
+            self.capturing = item.data(0, Qt.UserRole)
+        else:
+            self.capturing = None
         if self.capturing:
-            self.assign.setText('Cancel key')
-            self.feedback.setText('Press a key')
+            self.assign.setText("Cancel key")
+            self.feedback.setText("Press a key")
             self.feedback.show()
             self.setFocus(Qt.OtherFocusReason)
 
     def keyReleaseEvent(self, event):
-        if self.capturing and self.shift_held and event.key() == Qt.Key_Shift:
+        if self.capturing and self.shiftHeld and event.key() == Qt.Key_Shift:
             self.bind(int(Qt.Key_Shift))
             return
         super().keyReleaseEvent(event)
@@ -215,13 +261,14 @@ class KeyboardDialog(QDialog):
         if event.isAutoRepeat():
             return
         key = event.key()
-        self.shift_held = False
-        if (not _assignable(key) or
-                event.modifiers() & (Qt.ControlModifier | Qt.AltModifier | Qt.MetaModifier)):
-            self.feedback.setText('Use a single key')
+        self.shiftHeld = False
+        if not _assignable(key) or event.modifiers() & (
+            Qt.ControlModifier | Qt.AltModifier | Qt.MetaModifier
+        ):
+            self.feedback.setText("Use a single key")
             return
         if key == Qt.Key_Shift:
-            self.shift_held = True
+            self.shiftHeld = True
             return
         self.bind(key)
 
@@ -229,32 +276,48 @@ class KeyboardDialog(QDialog):
         action = self.capturing
         other = self.bindings.get(key)
         if not action or action == other:
-            self.finish_capture()
+            self.finishCapture()
             return
         previous = _keys(self.bindings, action)
-        message = ''
+        message = ""
         if other and len(_keys(self.bindings, other)) == 1:
             title = self.rows[other].text(0)
             if previous:
                 # Swap rather than discarding existing letter or navigation keys.
                 self.bindings[previous[0]] = other
-                message = title + ' moved to ' + QKeySequence(previous[0]).toString(QKeySequence.NativeText)
-            elif QMessageBox.question(self, 'Reassign key', 'Remove the key from '+title+'?',
-                                      QMessageBox.Yes | QMessageBox.Cancel, QMessageBox.Cancel) != QMessageBox.Yes:
-                self.finish_capture()
+                message = (
+                    title
+                    + " moved to "
+                    + QKeySequence(previous[0]).toString(QKeySequence.NativeText)
+                )
+            elif (
+                QMessageBox.question(
+                    self,
+                    "Reassign key",
+                    "Remove the key from " + title + "?",
+                    QMessageBox.Yes | QMessageBox.Cancel,
+                    QMessageBox.Cancel,
+                )
+                != QMessageBox.Yes
+            ):
+                self.finishCapture()
                 return
-        self.bindings = {k: v for k, v in self.bindings.items() if v != action}
+        self.bindings = {
+            shortcutKey: boundAction
+            for shortcutKey, boundAction in self.bindings.items()
+            if boundAction != action
+        }
         self.bindings[key] = action
-        self.finish_capture(message)
+        self.finishCapture(message)
         self.refresh()
         self.tree.setFocus()
 
     def reset(self):
-        self.finish_capture()
+        self.finishCapture()
         self.bindings = self.base.copy()
         self.refresh()
 
     def save(self):
-        save_map(self.host.layout_settings, self.host.phone, self.base, self.bindings)
-        self.host.workspace.keys = load_map(self.host.layout_settings, self.host.phone, self.base)
+        saveMap(self.host.layoutSettings, self.host.phone, self.base, self.bindings)
+        self.host.workspace.keys = loadMap(self.host.layoutSettings, self.host.phone, self.base)
         self.accept()

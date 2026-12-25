@@ -1,0 +1,14 @@
+target-version = "py313"
+line-length = 100
+indent-width = 4
+extend-exclude = ["vendor", "build", "dist", ".local"]
+
+[format]
+indent-style = "space"
+
+[lint]
+select = ["E4", "E7", "E9", "F", "I"]
+
+[lint.per-file-ignores]
+# The bridge loads Qt only for an interactive session.
+"bridge.py" = ["E402"]

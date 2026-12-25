@@ -11,6 +11,12 @@
 
 ## Development
 
+Use descriptive camelCase names, four spaces, and explicit blocks for branches and functions.
+Avoid abbreviated identifiers, compound assignment, inline conditionals and single-line bodies.
+Keep framework callbacks, wire keys, filenames and exported SDK names compatible.
+Use Ruff for Python and the repository's clang-format configuration for native files.
+Run the readability test alongside the functional suite.
+
 Use 64-bit Python 3.13 on Windows. Run `python -m pip install --require-hashes -r requirements-windows.txt` in a virtual environment and start with `python app.py`.
 Use `python setup_engine.py --check` to check prerequisites without starting a guest.
 Read [engine setup](docs/engine.md) before testing a real import.

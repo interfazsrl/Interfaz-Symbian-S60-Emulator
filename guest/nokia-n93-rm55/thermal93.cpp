@@ -4,21 +4,26 @@
 #include <kernel/sproperty.h>
 
 DECLARE_STANDARD_EXTENSION()
-    {
-    _LIT_SECURITY_POLICY_PASS(KRead);
-    _LIT_SECURITY_POLICY_FAIL(KWrite);
-    const TUint8 normal[9] = {0};
-    RPropertyRef prop;
-    TInt result = prop.Attach(TUid::Uid(0x20000583), 0);
+{
+    _LIT_SECURITY_POLICY_PASS(readPolicy);
+    _LIT_SECURITY_POLICY_FAIL(writePolicy);
+    const TUint8 normalStatus[9] = {0};
+    RPropertyRef thermalStatus;
+    TInt result = thermalStatus.Attach(TUid::Uid(0x20000583), 0);
     if (result == KErrNone)
-        {
-        result = prop.Define(RProperty::EByteArray, KRead, KWrite, sizeof(normal));
+    {
+        result = thermalStatus.Define(RProperty::EByteArray, readPolicy, writePolicy,
+                                      sizeof(normalStatus));
         if (result == KErrNone)
-            result = prop.Set(TPtrC8(normal, sizeof(normal)));
-        else if (result == KErrAlreadyExists)
-            result = KErrNone;
-        prop.Close();
+        {
+            result = thermalStatus.Set(TPtrC8(normalStatus, sizeof(normalStatus)));
         }
+        else if (result == KErrAlreadyExists)
+        {
+            result = KErrNone;
+        }
+        thermalStatus.Close();
+    }
     Kern::Printf("N93 thermal status init %d", result);
     return result;
-    }
+}

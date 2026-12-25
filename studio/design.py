@@ -1,8 +1,10 @@
-from PySide6.QtCore import Qt,QRectF,QRect,QSize,QPointF
-from PySide6.QtGui import QFont,QPainter,QPen,QColor,QPixmap,QIcon,QPalette,QPolygonF
-from PySide6.QtWidgets import QStyledItemDelegate,QStyle,QLabel,QPushButton,QFrame
+from PySide6.QtCore import QPointF, QRect, QRectF, QSize, Qt
+from PySide6.QtGui import QColor, QFont, QPainter, QPalette, QPen, QPixmap, QPolygonF
+from PySide6.QtWidgets import QFrame, QLabel, QPushButton, QStyle, QStyledItemDelegate
+
 from .devices import PHONES, ROOT
-STYLE="""
+
+STYLE = """
 QWidget { color: #252321; font: 10pt "Segoe UI"; }
 QMainWindow, #main {background: #f3f2ef;}
 #side,#inspector {background:#fffefa;}
@@ -72,7 +74,9 @@ QMenu::item {padding:6px 21px;}
 QListWidget#photos {background:#f4f2ee;border-radius:9px;padding:5px;border:1px solid #e6e3dd;}
 QFrame#rule{background:#e3e1dd;max-height:1px;}
 """
-STYLE += """
+STYLE = (
+    STYLE
+    + """
 QMenuBar {background:#fffefa; border-bottom:1px solid #dedbd6; padding:3px 6px;}
 QMenuBar::item {background:transparent; padding:5px 12px; border-radius:5px;}
 QMenuBar::item:selected, QMenuBar::item:pressed {background:#ffe8de;color:#a2370e;}
@@ -93,113 +97,264 @@ QTabWidget::pane {border:1px solid #dedbd6;border-radius:6px;}
 QTabBar::tab {padding:8px 14px; background:transparent;}
 QTabBar::tab:selected {border-bottom:2px solid #FF4800;}
 """
+)
+
 
 def night():
     from PySide6.QtWidgets import QApplication
-    app=QApplication.instance()
-    return bool(app and app.property('nightMode'))
 
-def theme_css(css, dark=None):
+    app = QApplication.instance()
+    return bool(app and app.property("nightMode"))
+
+
+def themeCss(css, dark=None):
     import re
-    if not (night() if dark is None else dark):return css
-    def replace(match):
-        prefix, value=match.groups()
-        color=QColor(value)
-        if value.lower() in ('#ff4800','#bf3600','transparent'):return match.group()
-        if prefix.strip().lower().startswith('color'):
-            value=('#ff9c73' if color.red()-color.blue()>54 else '#62d998' if color.green()-color.red()>45 else
-                   '#9b9ba0' if color.lightness()>=137 and color.lightness()<210 else
-                   '#c9c8c6' if 80<color.lightness()<137 else '#f4f3f2')
-        elif 'border' in prefix.lower():value='#47484c'
-        elif color.lightness()>200:
-            value=('#513023' if color.red()-color.blue()>23 else
-                   '#232428' if value.lower()=='#fffefa' else
-                   '#303137' if color.lightness()>248 else '#1d1e22' if color.lightness()>239 else '#393a41')
-        else:value='#494a52'
-        return prefix+value
-    return re.sub(r'((?:color|background(?:-color)?|border(?:-\w+)?)\s*:\s*(?:\d+px solid )?)(#[a-fA-F0-9]{6}\b|white\b)',replace,css)
 
-def apply_style(app,dark=False):
-    app.setProperty('nightMode',dark)
-    if app.style().objectName().lower()!='fusion':app.setStyle('Fusion')
-    if hasattr(app.styleHints(),'setColorScheme'):
-        app.styleHints().setColorScheme(Qt.ColorScheme.Dark if dark else Qt.ColorScheme.Light)
-    palette=QPalette()
-    for role,hexcode in {
-        QPalette.Window:'#fffefa',QPalette.WindowText:'#252321',
-        QPalette.Base:'#ffffff',QPalette.AlternateBase:'#f7f5f2',QPalette.Text:'#252321',
-        QPalette.Button:'#faf9f7',QPalette.ButtonText:'#252321',QPalette.BrightText:'#ffffff',
-        QPalette.Highlight:'#FF4800',QPalette.HighlightedText:'#ffffff',
-        QPalette.PlaceholderText:'#76716b',QPalette.Link:'#a2370e',QPalette.Light:'#ffffff',
-        QPalette.Mid:'#d8d5d0',QPalette.Midlight:'#f1efeb',QPalette.Dark:'#8a837c',
-        QPalette.ToolTipBase:'#342d29',QPalette.ToolTipText:'#ffffff'
-    }.items():palette.setColor(role,QColor(hexcode))
-    for role in (QPalette.WindowText,QPalette.Text,QPalette.ButtonText):
-        palette.setColor(QPalette.Disabled,role,QColor('#928d86'))
+    if dark is None:
+        useDarkTheme = night()
+    else:
+        useDarkTheme = dark
+    if not useDarkTheme:
+        return css
+
+    def replace(match):
+        prefix, value = match.groups()
+        color = QColor(value)
+        if value.lower() in ("#ff4800", "#bf3600", "transparent"):
+            return match.group()
+        if prefix.strip().lower().startswith("color"):
+            if color.red() - color.blue() > 54:
+                value = "#ff9c73"
+            elif color.green() - color.red() > 45:
+                value = "#62d998"
+            elif color.lightness() >= 137 and color.lightness() < 210:
+                value = "#9b9ba0"
+            elif 80 < color.lightness() < 137:
+                value = "#c9c8c6"
+            else:
+                value = "#f4f3f2"
+        elif "border" in prefix.lower():
+            value = "#47484c"
+        elif color.lightness() > 200:
+            if color.red() - color.blue() > 23:
+                value = "#513023"
+            elif value.lower() == "#fffefa":
+                value = "#232428"
+            elif color.lightness() > 248:
+                value = "#303137"
+            elif color.lightness() > 239:
+                value = "#1d1e22"
+            else:
+                value = "#393a41"
+        else:
+            value = "#494a52"
+        return prefix + value
+
+    return re.sub(
+        r"((?:color|background(?:-color)?|border(?:-\w+)?)\s*:\s*(?:\d+px solid )?)(#[a-fA-F0-9]{6}\b|white\b)",
+        replace,
+        css,
+    )
+
+
+def applyStyle(app, dark=False):
+    app.setProperty("nightMode", dark)
+    if app.style().objectName().lower() != "fusion":
+        app.setStyle("Fusion")
+    if hasattr(app.styleHints(), "setColorScheme"):
+        if dark:
+            colorScheme = Qt.ColorScheme.Dark
+        else:
+            colorScheme = Qt.ColorScheme.Light
+        app.styleHints().setColorScheme(colorScheme)
+    palette = QPalette()
+    for role, hexcode in {
+        QPalette.Window: "#fffefa",
+        QPalette.WindowText: "#252321",
+        QPalette.Base: "#ffffff",
+        QPalette.AlternateBase: "#f7f5f2",
+        QPalette.Text: "#252321",
+        QPalette.Button: "#faf9f7",
+        QPalette.ButtonText: "#252321",
+        QPalette.BrightText: "#ffffff",
+        QPalette.Highlight: "#FF4800",
+        QPalette.HighlightedText: "#ffffff",
+        QPalette.PlaceholderText: "#76716b",
+        QPalette.Link: "#a2370e",
+        QPalette.Light: "#ffffff",
+        QPalette.Mid: "#d8d5d0",
+        QPalette.Midlight: "#f1efeb",
+        QPalette.Dark: "#8a837c",
+        QPalette.ToolTipBase: "#342d29",
+        QPalette.ToolTipText: "#ffffff",
+    }.items():
+        palette.setColor(role, QColor(hexcode))
+    for role in (QPalette.WindowText, QPalette.Text, QPalette.ButtonText):
+        palette.setColor(QPalette.Disabled, role, QColor("#928d86"))
     if dark:
-        for role in (QPalette.Base,QPalette.Window,QPalette.Button,QPalette.AlternateBase):
-            palette.setColor(role,QColor('#232428' if role==QPalette.Window else '#303137'))
-        for role in (QPalette.Text,QPalette.WindowText,QPalette.ButtonText):
-            palette.setColor(role,QColor('#f4f3f2'))
-        palette.setColor(QPalette.PlaceholderText,QColor('#acaab1'))
-        palette.setColor(QPalette.Link,QColor('#ff9c73'))
+        for role in (QPalette.Base, QPalette.Window, QPalette.Button, QPalette.AlternateBase):
+            if role == QPalette.Window:
+                backgroundColor = "#232428"
+            else:
+                backgroundColor = "#303137"
+            palette.setColor(role, QColor(backgroundColor))
+        for role in (QPalette.Text, QPalette.WindowText, QPalette.ButtonText):
+            palette.setColor(role, QColor("#f4f3f2"))
+        palette.setColor(QPalette.PlaceholderText, QColor("#acaab1"))
+        palette.setColor(QPalette.Link, QColor("#ff9c73"))
     app.setPalette(palette)
-    app.setStyleSheet(theme_css(STYLE).replace('DOWN_ICON',(ROOT/'assets'/'down.xpm').as_posix()))
-def label(s,role='small'):
-    a=QLabel(s);a.setObjectName(role);a.setTextFormat(Qt.PlainText);return a
-def button(s,fn,role=''):
-    a=QPushButton(s);a.setObjectName(role);a.setCursor(Qt.PointingHandCursor)
-    a.setFocusPolicy(Qt.NoFocus);a.clicked.connect(fn);return a
-def panel(n):
-    w=QFrame();w.setObjectName(n);return w
+    app.setStyleSheet(
+        themeCss(STYLE).replace("DOWN_ICON", (ROOT / "assets" / "down.xpm").as_posix())
+    )
+
+
+def label(text, role="small"):
+    widget = QLabel(text)
+    widget.setObjectName(role)
+    widget.setTextFormat(Qt.PlainText)
+    return widget
+
+
+def button(text, callback, role=""):
+    widget = QPushButton(text)
+    widget.setObjectName(role)
+    widget.setCursor(Qt.PointingHandCursor)
+    widget.setFocusPolicy(Qt.NoFocus)
+    widget.clicked.connect(callback)
+    return widget
+
+
+def panel(panelName):
+    panelFrame = QFrame()
+    panelFrame.setObjectName(panelName)
+    return panelFrame
+
+
 def icon():
     # Keep the original symbol sharp at fractional Windows display scales.
-    img=QPixmap(256,256)
-    img.fill(Qt.transparent)
-    symbol=QPixmap(str(ROOT/'assets'/'interfaz-a.png'))
-    p=QPainter(img)
-    p.setRenderHints(QPainter.Antialiasing|QPainter.SmoothPixmapTransform)
-    p.setPen(Qt.NoPen)
-    p.setBrush(QColor('#000000'))
-    p.drawEllipse(QRectF(1,1,254,254))
-    p.drawPixmap(QRectF(12,5,232,232),symbol,QRectF(symbol.rect()))
-    p.end()
-    return img
+    imageData = QPixmap(256, 256)
+    imageData.fill(Qt.transparent)
+    symbol = QPixmap(str(ROOT / "assets" / "interfaz-a.png"))
+    painter = QPainter(imageData)
+    painter.setRenderHints(QPainter.Antialiasing | QPainter.SmoothPixmapTransform)
+    painter.setPen(Qt.NoPen)
+    painter.setBrush(QColor("#000000"))
+    painter.drawEllipse(QRectF(1, 1, 254, 254))
+    painter.drawPixmap(QRectF(12, 5, 232, 232), symbol, QRectF(symbol.rect()))
+    painter.end()
+    return imageData
+
+
 class PhoneItem(QStyledItemDelegate):
-    def sizeHint(self,option,index):return QSize(156,55)
-    def paint(self,p,opt,index):
-        m=PHONES[index.row()];on=bool(opt.state & QStyle.State_Selected)
-        hot=bool(opt.state & QStyle.State_MouseOver)
-        dark=night()
-        p.save();p.setRenderHint(QPainter.Antialiasing)
-        r=opt.rect.adjusted(0,1,-1,-1);p.setPen(Qt.NoPen)
-        if on or hot:
-            p.setBrush(QColor(('#513023' if on else '#35363c') if dark else ('#ffe8de' if on else '#f1f0eb')));p.drawRoundedRect(r,8,8)
-        x,y=r.left()+12,r.center().y()
-        c=QColor(('#ff9c73' if on else '#c6c5cc') if dark else ('#ae3507' if on else '#6c6661'))
-        picture=index.data(Qt.DecorationRole)
-        if picture and not picture.isNull():
-            picture.paint(p,QRect(r.left()+2,y-23,38,46),Qt.AlignCenter)
+    def sizeHint(self, option, index):
+        return QSize(156, 55)
+
+    def paint(self, painter, opt, index):
+        phone = PHONES[index.row()]
+        isSelected = bool(opt.state & QStyle.State_Selected)
+        hot = bool(opt.state & QStyle.State_MouseOver)
+        dark = night()
+        painter.save()
+        painter.setRenderHint(QPainter.Antialiasing)
+        itemBounds = opt.rect.adjusted(0, 1, -1, -1)
+        painter.setPen(Qt.NoPen)
+        if isSelected or hot:
+            if dark:
+                if isSelected:
+                    fillColor = "#513023"
+                else:
+                    fillColor = "#35363c"
+            elif isSelected:
+                fillColor = "#ffe8de"
+            else:
+                fillColor = "#f1f0eb"
+            painter.setBrush(QColor(fillColor))
+            painter.drawRoundedRect(itemBounds, 8, 8)
+        positionX, positionY = itemBounds.left() + 12, itemBounds.center().y()
+        if dark:
+            if isSelected:
+                labelColor = "#ff9c73"
+            else:
+                labelColor = "#c6c5cc"
+        elif isSelected:
+            labelColor = "#ae3507"
         else:
-            p.setPen(QPen(c,1.3));p.setBrush(Qt.NoBrush)
-            wide=m.size[0]>m.size[1];w=18 if wide else 14
-            p.drawRoundedRect(QRectF(x,y-12,w,25),3,3)
-            p.setBrush(c);p.setPen(Qt.NoPen);p.drawRoundedRect(QRectF(x+3,y-9,w-6,16 if m.touch else 10),1,1)
-            if m.touch:p.drawEllipse(QPointF(x+7,y+10),1,1)
+            labelColor = "#6c6661"
+        accentColor = QColor(labelColor)
+        picture = index.data(Qt.DecorationRole)
+        if picture and not picture.isNull():
+            picture.paint(
+                painter, QRect(itemBounds.left() + 2, positionY - 23, 38, 46), Qt.AlignCenter
+            )
+        else:
+            painter.setPen(QPen(accentColor, 1.3))
+            painter.setBrush(Qt.NoBrush)
+            wide = phone.size[0] > phone.size[1]
+            if wide:
+                panelFrame = 18
             else:
-                for j in (5,8):
-                    for i in (0,1,2):p.drawEllipse(QPointF(x+w/2+(i-1)*3,y+j),.85,.85)
-        p.setPen(opt.palette.windowText().color());p.setFont(QFont('Segoe UI',10,QFont.DemiBold))
-        room=max(0,r.width()-42-(26 if m.state.is_file() else 6))
-        p.drawText(x+30,y-1,p.fontMetrics().elidedText(m.title,Qt.ElideRight,room))
-        p.setPen(c);p.setFont(QFont('Segoe UI',8))
-        p.drawText(x+30,y+15,p.fontMetrics().elidedText(m.code+'   /   '+m.edition,Qt.ElideRight,room))
-        if m.state.is_file():
-            center=r.right()-13
-            p.setPen(Qt.NoPen)
-            if self.parent() and self.parent().property('runningPhone')==m.code:
-                p.setBrush(QColor('#FF4800'));p.drawEllipse(QPointF(center,y),3.4,3.4)
+                panelFrame = 14
+            painter.drawRoundedRect(QRectF(positionX, positionY - 12, panelFrame, 25), 3, 3)
+            painter.setBrush(accentColor)
+            painter.setPen(Qt.NoPen)
+            if phone.touch:
+                indicatorHeight = 16
             else:
-                p.setBrush(QColor('#18864B'))
-                p.drawPolygon(QPolygonF([QPointF(center-3.5,y-5.5),QPointF(center+5.5,y),QPointF(center-3.5,y+5.5)]))
-        p.restore()
+                indicatorHeight = 10
+            painter.drawRoundedRect(
+                QRectF(positionX + 3, positionY - 9, panelFrame - 6, indicatorHeight),
+                1,
+                1,
+            )
+            if phone.touch:
+                painter.drawEllipse(QPointF(positionX + 7, positionY + 10), 1, 1)
+            else:
+                for lineOffset in (5, 8):
+                    for barIndex in (0, 1, 2):
+                        painter.drawEllipse(
+                            QPointF(
+                                positionX + panelFrame / 2 + (barIndex - 1) * 3,
+                                positionY + lineOffset,
+                            ),
+                            0.85,
+                            0.85,
+                        )
+        painter.setPen(opt.palette.windowText().color())
+        painter.setFont(QFont("Segoe UI", 10, QFont.DemiBold))
+        if phone.state.is_file():
+            reservedWidth = 26
+        else:
+            reservedWidth = 6
+        room = max(0, itemBounds.width() - 42 - reservedWidth)
+        painter.drawText(
+            positionX + 30,
+            positionY - 1,
+            painter.fontMetrics().elidedText(phone.title, Qt.ElideRight, room),
+        )
+        painter.setPen(accentColor)
+        painter.setFont(QFont("Segoe UI", 8))
+        painter.drawText(
+            positionX + 30,
+            positionY + 15,
+            painter.fontMetrics().elidedText(
+                phone.code + "   /   " + phone.edition, Qt.ElideRight, room
+            ),
+        )
+        if phone.state.is_file():
+            center = itemBounds.right() - 13
+            painter.setPen(Qt.NoPen)
+            if self.parent() and self.parent().property("runningPhone") == phone.code:
+                painter.setBrush(QColor("#FF4800"))
+                painter.drawEllipse(QPointF(center, positionY), 3.4, 3.4)
+            else:
+                painter.setBrush(QColor("#18864B"))
+                painter.drawPolygon(
+                    QPolygonF(
+                        [
+                            QPointF(center - 3.5, positionY - 5.5),
+                            QPointF(center + 5.5, positionY),
+                            QPointF(center - 3.5, positionY + 5.5),
+                        ]
+                    )
+                )
+        painter.restore()

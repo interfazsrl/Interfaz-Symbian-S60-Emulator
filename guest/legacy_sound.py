@@ -3,37 +3,38 @@
 This is the phone's ISI tone generator only. Music and other DSP streams
 need a separate device on these models.
 """
-from pathlib import Path
-from typing import NamedTuple
+
 import math
 import os
 import struct
+from pathlib import Path
+from typing import NamedTuple
 
-START = 'static void on_send(NgageIsiChan *c, unsigned unit, const uint8_t *b, uint32_t len)\n{'
+START = "static void on_send(NgageIsiChan *c, unsigned unit, const uint8_t *b, uint32_t len)\n{"
 # Forward only the tone service. ngage_isi_call has a 512-byte request buffer.
 # A record fits in PIPE_BUF so a blocked reader can never stall the phone.
-HOOK = '''
+HOOK = """
     if (len >= 10 && len <= 512 && b[3] == 0x1f &&
         ((b[9] == 0x01 && len >= 36) || b[9] == 0x04)) {
         const char *path = getenv("IFZ_MODEM_TONES");
         if (path) {
-            int fd = open(path, O_WRONLY | O_NONBLOCK | O_CLOEXEC | O_NOFOLLOW);
-            if (fd >= 0) {
+            int tonePipe = open(path, O_WRONLY | O_NONBLOCK | O_CLOEXEC | O_NOFOLLOW);
+            if (tonePipe >= 0) {
                 uint8_t packet[514] = { (uint8_t)(len >> 8), (uint8_t)len };
-                ssize_t sent;
+                ssize_t bytesWritten;
                 memcpy(packet + 2, b, len);
-                sent = write(fd, packet, sizeof(packet));
-                (void)sent;
-                close(fd);
+                bytesWritten = write(tonePipe, packet, sizeof(packet));
+                (void)bytesWritten;
+                close(tonePipe);
             }
         }
     }
-'''
+"""
 
 
-def inject_tones(source):
+def injectTones(source):
     if source.count(START) != 1:
-        raise RuntimeError('Unsupported EKA1 modem source.')
+        raise RuntimeError("Unsupported EKA1 modem source.")
     return source.replace(START, START + HOOK)
 
 
@@ -43,17 +44,17 @@ MAX_DURATION_TICKS = 3000
 MAX_VOICES = 4
 
 
-_FIRST_EDITION = {'ngage', 'ngageqd', 'nokia3650', 'nokia7650'}
+_FIRST_EDITION = {"ngage", "ngageqd", "nokia3650", "nokia7650"}
 _AUDIO_CONTROL = (
-    'reply E8 20 21',
-    'reply E8 23 24 00 00',
-    'reply E8 2A 2B 00 00',
-    'reply 0B 19 1A 00 00',
-    'reply 0B 04 05 00 00',
+    "reply E8 20 21",
+    "reply E8 23 24 00 00",
+    "reply E8 2A 2B 00 00",
+    "reply 0B 19 1A 00 00",
+    "reply 0B 04 05 00 00",
 )
 
 
-def audio_options(here, model, sound, options):
+def audioOptions(here, model, sound, options):
     """Keep Profiles responsive when a digital preview precedes a simple tone.
 
     The first-edition reply table leaves DevSound waiting on stream start.
@@ -63,26 +64,58 @@ def audio_options(here, model, sound, options):
     if model not in _FIRST_EDITION or sound.temp is None:
         return options
     result = list(options)
-    if '--isi' in result:
-        position = result.index('--isi') + 1
+    if "--isi" in result:
+        position = result.index("--isi") + 1
         source = Path(result[position])
     else:
-        source = here / 'src/qemu-ngage/isi-replies.txt'
-        result.extend(['--isi', ''])
+        source = here / "src/qemu-ngage/isi-replies.txt"
+        result.extend(["--isi", ""])
         position = len(result) - 1
-    text = source.read_text(encoding='utf-8')
+    text = source.read_text(encoding="utf-8")
     existing = {tuple(line.upper().split()[:3]) for line in text.splitlines()}
     extra = [line for line in _AUDIO_CONTROL if tuple(line.upper().split()[:3]) not in existing]
-    target = Path(sound.temp.name) / 'phone-audio.txt'
-    target.write_text(text + '\n' + '\n'.join(extra) + '\n', encoding='utf-8')
+    target = Path(sound.temp.name) / "phone-audio.txt"
+    target.write_text(text + "\n" + "\n".join(extra) + "\n", encoding="utf-8")
     result[position] = str(target)
     return result
 
 
 # Nokia Smart Messaging Specification 3.0, section 3.6. Tempo values are
 # five-bit indices, not MIDI tempo codes or literal beats per minute.
-_TEMPOS = (25, 28, 31, 35, 40, 45, 50, 56, 63, 70, 80, 90, 100, 112, 125, 140,
-           160, 180, 200, 225, 250, 285, 320, 355, 400, 450, 500, 565, 635, 715, 800, 900)
+_TEMPOS = (
+    25,
+    28,
+    31,
+    35,
+    40,
+    45,
+    50,
+    56,
+    63,
+    70,
+    80,
+    90,
+    100,
+    112,
+    125,
+    140,
+    160,
+    180,
+    200,
+    225,
+    250,
+    285,
+    320,
+    355,
+    400,
+    450,
+    500,
+    565,
+    635,
+    715,
+    800,
+    900,
+)
 _DURATION_FACTORS = (1, 1.5, 1.75, 2 / 3)
 # Articulation is device-dependent. Keep each gap inside the note's beat.
 _GATE = (7 / 8, 1, 1 / 2)
@@ -97,35 +130,39 @@ class _Pulse(NamedTuple):
 
 def _patterns(body):
     """Unpack RTPL commands most significant bit first."""
-    data = int.from_bytes(body, 'big')
+    data = int.from_bytes(body, "big")
     remaining = len(body) * 8
 
     def read(width):
         nonlocal remaining
         if width > remaining:
-            raise ValueError('Truncated ringtone')
-        remaining -= width
+            raise ValueError("Truncated ringtone")
+        remaining = remaining - width
         return (data >> remaining) & ((1 << width) - 1)
 
     parts = read(8)
-    if parts not in (2, 3) or read(8) != 0x4a:
-        raise ValueError('Missing ringtone header')
+    if parts not in (2, 3) or read(8) != 0x4A:
+        raise ValueError("Missing ringtone header")
     if parts == 3 and read(8) != 0x44:
-        raise ValueError('Invalid Unicode command')
+        raise ValueError("Invalid Unicode command")
     # The seven-bit sound command shares its last byte with the song type.
-    if read(7) != 0x1d:
-        raise ValueError('Invalid sound command')
+    if read(7) != 0x1D:
+        raise ValueError("Invalid sound command")
     song = read(3)
     if song == 1:  # Basic song. The title is irrelevant to playback.
-        read(read(4) * (16 if parts == 3 else 8))
+        if parts == 3:
+            bitsPerCharacter = 16
+        else:
+            bitsPerCharacter = 8
+        read(read(4) * bitsPerCharacter)
     elif song != 2:  # Temporary songs omit the title.
-        raise ValueError('Unsupported song type')
+        raise ValueError("Unsupported song type")
 
     definitions = {}
     sequence = []
     for _ in range(read(8)):
         if read(3) != 0:
-            raise ValueError('Missing pattern header')
+            raise ValueError("Missing pattern header")
         number, loops, length = read(2), read(4), read(8)
         if length:
             instructions = []
@@ -134,26 +171,29 @@ def _patterns(body):
                 if opcode == 1:
                     pitch, duration, modifier = read(4), read(3), read(2)
                     if pitch > 12 or duration > 5:
-                        raise ValueError('Reserved note')
+                        raise ValueError("Reserved note")
                     argument = (pitch, duration, modifier)
                 elif opcode in (2, 3):
                     argument = read(2)
                     if opcode == 3 and argument == 3:
-                        raise ValueError('Reserved style')
+                        raise ValueError("Reserved style")
                 elif opcode in (4, 5):
-                    argument = read(5 if opcode == 4 else 4)
+                    if opcode == 4:
+                        argument = read(5)
+                    else:
+                        argument = read(4)
                 else:
-                    raise ValueError('Reserved instruction')
+                    raise ValueError("Reserved instruction")
                 instructions.append((opcode, argument))
             definitions[number] = instructions
         if number not in definitions:
-            raise ValueError('Undefined pattern')
+            raise ValueError("Undefined pattern")
         sequence.append((definitions[number], loops))
 
     # Skip the filler bits, then consume the byte-aligned command terminator.
     read(remaining % 8)
     if read(8) or read(remaining):
-        raise ValueError('Invalid command terminator')
+        raise ValueError("Invalid command terminator")
     return sequence
 
 
@@ -172,7 +212,7 @@ def _ringtone(body):
     for instructions, loops in patterns:
         repeat = 0
         while repeat <= loops or loops == 15:
-            budget -= len(instructions)
+            budget = budget - len(instructions)
             if budget < 0:
                 return ()
             before = remaining
@@ -191,29 +231,36 @@ def _ringtone(body):
                     frequencies = ()
                     if pitch and volume:
                         frequencies = (440 * 2 ** (scale + (pitch - 10) / 12),)
-                    pulses.append(_Pulse(frequencies, min(remaining, ticks), _GATE[style], volume / 15))
-                    remaining -= ticks
+                    pulses.append(
+                        _Pulse(frequencies, min(remaining, ticks), _GATE[style], volume / 15)
+                    )
+                    remaining = remaining - ticks
                     if remaining <= 0:
                         return pulses
             if loops == 15 and before == remaining:
                 return ()
-            repeat += 1
+            repeat = repeat + 1
     return pulses
 
 
 def _program(request):
     """Decode RTPL ringtones, explicit frequency pulses and keypad DTMF."""
-    if (not 36 <= len(request) <= MAX_REQUEST or request[3] != 0x1f
-            or request[9] != 1 or request[24] != 2 or request[16] == 0):
+    if (
+        not 36 <= len(request) <= MAX_REQUEST
+        or request[3] != 0x1F
+        or request[9] != 1
+        or request[24] != 2
+        or request[16] == 0
+    ):
         return ()
-    length = int.from_bytes(request[28:30], 'big')
+    length = int.from_bytes(request[28:30], "big")
     if length < 6 or length > len(request) - 30:
         return ()
-    body = request[30:30 + length]
-    if body[:2] in (b'\x02\x4a', b'\x03\x4a'):
+    body = request[30 : 30 + length]
+    if body[:2] in (b"\x02\x4a", b"\x03\x4a"):
         return _ringtone(body)
-    if body[:2] == b'\x0c\x11' and request[15] == 0x40:
-        digit = b'123456789*0#'.find(request[19])
+    if body[:2] == b"\x0c\x11" and request[15] == 0x40:
+        digit = b"123456789*0#".find(request[19])
         if digit < 0:
             return ()
         pair = ((697, 770, 852, 941)[digit // 3], (1209, 1336, 1477)[digit % 3])
@@ -221,14 +268,18 @@ def _program(request):
 
     # 00, then one or more 11 <frequency BE16> <centiseconds>, then 0B.
     # Reject the entire program if it needs an unsupported instruction.
-    if body[0] != 0 or body[-1] != 0x0b or (length - 2) % 4:
+    if body[0] != 0 or body[-1] != 0x0B or (length - 2) % 4:
         return ()
     pulses = []
     total = 0
-    for opcode, frequency, duration in struct.iter_unpack('>BHB', body[1:-1]):
-        total += duration
-        if (opcode != 0x11 or not 20 <= frequency <= 12000
-                or not duration or total > MAX_DURATION_TICKS):
+    for opcode, frequency, duration in struct.iter_unpack(">BHB", body[1:-1]):
+        total = total + duration
+        if (
+            opcode != 0x11
+            or not 20 <= frequency <= 12000
+            or not duration
+            or total > MAX_DURATION_TICKS
+        ):
             return ()
         pulses.append(_Pulse((frequency,), duration))
     return pulses
@@ -241,18 +292,21 @@ def _samples(program, volume, rate):
     elapsed = 0
     for pulse in program:
         # Round absolute boundaries so short triplets do not drift over a song.
-        elapsed += pulse.ticks
+        elapsed = elapsed + pulse.ticks
         end = round(rate * elapsed / 100)
         count = end - position
         position = end
-        sustain = round(count * pulse.gate) if pulse.frequencies else 0
+        if pulse.frequencies:
+            sustain = round(count * pulse.gate)
+        else:
+            sustain = 0
         if sustain:
             gain = min(volume, 8) * 650 * pulse.level / (edge * len(pulse.frequencies))
             steps = tuple(math.tau * frequency / rate for frequency in pulse.frequencies)
             for index in range(sustain):
                 value = math.sin(index * steps[0])
                 if len(steps) == 2:
-                    value += math.sin(index * steps[1])
+                    value = value + math.sin(index * steps[1])
                 yield round(value * gain * min(edge, index, sustain - 1 - index))
         for _ in range(count - sustain):
             yield 0
@@ -262,11 +316,11 @@ def render(request, rate):
     """Render a complete bounded request for offline checks."""
     program = _program(request)
     if not program:
-        return b''
+        return b""
     return _stereo(program, request[16], rate)
 
 
-def render_rng(data, rate):
+def renderRng(data, rate):
     """Render a binary Nokia ringtone to interleaved stereo signed 16-bit LE."""
     return _stereo(_ringtone(data), 6, rate)
 
@@ -274,7 +328,7 @@ def render_rng(data, rate):
 def _stereo(program, volume, rate):
     pcm = bytearray()
     for value in _samples(program, volume, rate):
-        pcm.extend(struct.pack('<hh', value, value))
+        pcm.extend(struct.pack("<hh", value, value))
     return bytes(pcm)
 
 
@@ -290,7 +344,7 @@ class ToneStream:
         self.ringFrames = 0
 
     def _command(self, request):
-        if len(request) < 10 or request[3] != 0x1f:
+        if len(request) < 10 or request[3] != 0x1F:
             return
         sender = request[7]
         if request[9] == 4:
@@ -304,15 +358,19 @@ class ToneStream:
         # Profiles replaces a preview without sending a separate Stop. A click
         # on leaving the list also ends it. Ignore a delayed key click from
         # the initial selection for the first 120 ms of audio.
-        if request[30:32] in (b'\x02\x4a', b'\x03\x4a'):
+        if request[30:32] in (b"\x02\x4a", b"\x03\x4a"):
             self.voices.pop(self.ringing, None)
-            key = (sender, 'ringtone')
+            key = (sender, "ringtone")
             self.ringing = key
             self.ringFrames = 0
         else:
             if len(program) == 1 and self.ringFrames >= self.rate * 120 // 1000:
                 self.voices.pop(self.ringing, None)
-            key = (sender, 'pulse' if len(program) == 1 else 'sequence')
+            if len(program) == 1:
+                programType = "pulse"
+            else:
+                programType = "sequence"
+            key = (sender, programType)
         self.voices.pop(key, None)
         if len(self.voices) >= MAX_VOICES:
             del self.voices[next(iter(self.voices))]
@@ -321,9 +379,9 @@ class ToneStream:
     def feed(self, data):
         self.buffer.extend(data)
         while len(self.buffer) >= RECORD_SIZE:
-            length = int.from_bytes(self.buffer[:2], 'big')
+            length = int.from_bytes(self.buffer[:2], "big")
             if length <= MAX_REQUEST:
-                self._command(self.buffer[2:2 + length])
+                self._command(self.buffer[2 : 2 + length])
             del self.buffer[:RECORD_SIZE]
 
     def timeout(self, now):
@@ -333,7 +391,7 @@ class ToneStream:
 
     def pull(self, now):
         if not self.voices or now < self.deadline:
-            return b''
+            return b""
         frames = self.rate // 50
         # Per-channel amplitude is at most 5200. Four concurrent channels
         # therefore fit signed 16-bit samples without clipping.
@@ -346,27 +404,27 @@ class ToneStream:
                     del self.voices[key]
                     used = max(used, index)
                     break
-                mixed[index] += value
+                mixed[index] = mixed[index] + value
             else:
                 used = frames
         if self.ringing in self.voices:
-            self.ringFrames += used
+            self.ringFrames = self.ringFrames + used
         duration = used / self.rate
         if now - self.deadline > duration:
             self.deadline = now
-        self.deadline += duration
-        return b''.join(struct.pack('<hh', sample, sample) for sample in mixed[:used])
+        self.deadline = self.deadline + duration
+        return b"".join(struct.pack("<hh", sample, sample) for sample in mixed[:used])
 
 
-def connect_tones(sound, here, model, online=False):
-    if model in ('nokian70', 'nokia6630'):
-        raise ValueError('This phone uses a separate DSP.')
-    if not online and not os.environ.get('IFZ_CAMERA_FRAME'):
+def connectTones(sound, here, model, online=False):
+    if model in ("nokian70", "nokia6630"):
+        raise ValueError("This phone uses a separate DSP.")
+    if not online and not os.environ.get("IFZ_CAMERA_FRAME"):
         # Camera and online builds include the ISI tone device already.
         if __package__:
-            from .camera_engine import camera_engine
+            from .camera_engine import cameraEngine
         else:
-            from camera_engine import camera_engine
-        base = here / 'build/qemu-ngage/build/qemu-system-arm'
-        os.environ['NGAGE_QEMU'] = camera_engine(base, camera=False, tones=True)
-    os.environ['IFZ_MODEM_TONES'] = sound.open_pipe(ToneStream(sound.sample_rate))
+            from camera_engine import cameraEngine
+        base = here / "build/qemu-ngage/build/qemu-system-arm"
+        os.environ["NGAGE_QEMU"] = cameraEngine(base, camera=False, tones=True)
+    os.environ["IFZ_MODEM_TONES"] = sound.openPipe(ToneStream(sound.sampleRate))

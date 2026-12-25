@@ -1,4 +1,5 @@
 """Qt camera dialog tests. All capture devices and sources are synthetic."""
+
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest import TestCase
@@ -74,143 +75,152 @@ class TestCamera(TestCase):
         self.addCleanup(temp.cleanup)
         self.data = Path(temp.name)
         self.image = QImage(320, 240, QImage.Format_RGB32)
-        self.image.fill('#FF4800')
-        mocks = patch.multiple(camera, DATA=self.data, QMediaCaptureSession=Session,
-                               QVideoSink=Sink, QMediaDevices=type('Devices', (), {}),
-                               QCamera=Source)
+        self.image.fill("#FF4800")
+        mocks = patch.multiple(
+            camera,
+            DATA=self.data,
+            QMediaCaptureSession=Session,
+            QVideoSink=Sink,
+            QMediaDevices=type("Devices", (), {}),
+            QCamera=Source,
+        )
         mocks.start()
         self.addCleanup(mocks.stop)
-        self.sources = [Device('Built-in'), Device('USB')]
-        camera.QMediaDevices.videoInputs = lambda: self.sources
+        self.sources = [Device("Built-in"), Device("USB")]
 
-    def dialog(self, can_transfer=True):
-        d = camera.CameraDialog(None, can_transfer)
-        d.setStyleSheet(STYLE)
-        self.addCleanup(d.close)
-        d.setAttribute(Qt.WA_DontShowOnScreen)
-        d.show()
+        def listVideoInputs():
+            return self.sources
+
+        camera.QMediaDevices.videoInputs = listVideoInputs
+
+    def dialog(self, canTransfer=True):
+        cameraDialog = camera.CameraDialog(None, canTransfer)
+        cameraDialog.setStyleSheet(STYLE)
+        self.addCleanup(cameraDialog.close)
+        cameraDialog.setAttribute(Qt.WA_DontShowOnScreen)
+        cameraDialog.show()
         self.app.processEvents()
-        self.assertFalse(d.grab().isNull())
-        return d
+        self.assertFalse(cameraDialog.grab().isNull())
+        return cameraDialog
 
-    def start(self, d):
-        d.source.setCurrentIndex(1)
-        self.assertIsNone(d.camera)
-        d.start.click()
-        self.assertEqual(d.camera.device.id(), b'USB')
-        self.assertTrue(d.camera.running)
-        self.assertFalse(d.capture.isEnabled())
-        self.assertFalse(d.send.isEnabled())
+    def start(self, cameraDialog):
+        cameraDialog.source.setCurrentIndex(1)
+        self.assertIsNone(cameraDialog.camera)
+        cameraDialog.start.click()
+        self.assertEqual(cameraDialog.camera.device.id(), b"USB")
+        self.assertTrue(cameraDialog.camera.running)
+        self.assertFalse(cameraDialog.capture.isEnabled())
+        self.assertFalse(cameraDialog.send.isEnabled())
 
-    def test_explicit_capture_release_and_transfer(self):
-        d = self.dialog()
-        self.assertIsNone(d.camera)
-        self.assertIsNone(d.transfer_path)
-        self.assertFalse(d.start.isEnabled())
-        self.start(d)
-        source = d.camera
-        session = d.session
-        d.sink.image = self.image
-        d._frame()
-        self.assertFalse(d.grab().isNull())
-        self.assertTrue(d.capture.isEnabled())
-        d.capture.click()
+    def testExplicitCaptureReleaseAndTransfer(self):
+        cameraDialog = self.dialog()
+        self.assertIsNone(cameraDialog.camera)
+        self.assertIsNone(cameraDialog.transferPath)
+        self.assertFalse(cameraDialog.start.isEnabled())
+        self.start(cameraDialog)
+        source = cameraDialog.camera
+        session = cameraDialog.session
+        cameraDialog.sink.image = self.image
+        cameraDialog._frame()
+        self.assertFalse(cameraDialog.grab().isNull())
+        self.assertTrue(cameraDialog.capture.isEnabled())
+        cameraDialog.capture.click()
         self.assertFalse(source.running)
         self.assertIsNone(session.sink)
         self.assertIsNone(session.source)
-        self.assertFalse(d.timer.isActive())
-        self.assertIsNone(d.transfer_path)
-        self.assertEqual(d.photo.parent, self.data / 'photos')
-        self.assertEqual(camera.read_photo(d.photo).size(), self.image.size())
-        d.send.click()
-        self.assertEqual(d.result(), QDialog.Accepted)
-        self.assertEqual(d.transfer_path, d.photo)
+        self.assertFalse(cameraDialog.timer.isActive())
+        self.assertIsNone(cameraDialog.transferPath)
+        self.assertEqual(cameraDialog.photo.parent, self.data / "photos")
+        self.assertEqual(camera.readPhoto(cameraDialog.photo).size(), self.image.size())
+        cameraDialog.send.click()
+        self.assertEqual(cameraDialog.result(), QDialog.Accepted)
+        self.assertEqual(cameraDialog.transferPath, cameraDialog.photo)
 
-    def test_capture_is_unique_and_no_overwrite(self):
-        first = camera.save_photo(self.image)
-        second = camera.save_photo(self.image)
+    def testCaptureIsUniqueAndNoOverwrite(self):
+        first = camera.savePhoto(self.image)
+        second = camera.savePhoto(self.image)
         self.assertNotEqual(first, second)
         self.assertEqual(first.read_bytes(), second.read_bytes())
-        with patch.object(camera, 'datetime') as clock, patch.object(camera, 'uuid4') as uid:
-            clock.now.return_value.strftime.return_value = 'same'
-            uid.return_value.hex = '12345678'
-            captured = camera.save_photo(self.image)
+        with patch.object(camera, "datetime") as clock, patch.object(camera, "uuid4") as uid:
+            clock.now.return_value.strftime.return_value = "same"
+            uid.return_value.hex = "12345678"
+            captured = camera.savePhoto(self.image)
             before = captured.read_bytes()
-            self.image.fill('#000000')
+            self.image.fill("#000000")
             with self.assertRaises(FileExistsError):
-                camera.save_photo(self.image)
+                camera.savePhoto(self.image)
             self.assertEqual(before, captured.read_bytes())
 
-    def test_timeout_and_hidden_dialog_stop_preview(self):
-        d = self.dialog()
-        self.start(d)
-        first = d.camera
-        d.deadline = 0
-        d._frame()
+    def testTimeoutAndHiddenDialogStopPreview(self):
+        cameraDialog = self.dialog()
+        self.start(cameraDialog)
+        first = cameraDialog.camera
+        cameraDialog.deadline = 0
+        cameraDialog._frame()
         self.assertFalse(first.running)
-        self.assertFalse(d.capture.isEnabled())
-        self.start(d)
-        second = d.camera
-        d.hide()
+        self.assertFalse(cameraDialog.capture.isEnabled())
+        self.start(cameraDialog)
+        second = cameraDialog.camera
+        cameraDialog.hide()
         self.assertFalse(second.running)
-        self.assertIsNone(d.transfer_path)
+        self.assertIsNone(cameraDialog.transferPath)
 
-    def test_stop_disconnect_close_and_error(self):
-        d = self.dialog(False)
-        self.start(d)
-        first = d.camera
-        d.start.click()
+    def testStopDisconnectCloseAndError(self):
+        cameraDialog = self.dialog(False)
+        self.start(cameraDialog)
+        first = cameraDialog.camera
+        cameraDialog.start.click()
         self.assertFalse(first.running)
-        self.assertIsNone(d.camera)
-        self.start(d)
-        second = d.camera
-        second.errorOccurred.emit(1, 'No camera permission')
+        self.assertIsNone(cameraDialog.camera)
+        self.start(cameraDialog)
+        second = cameraDialog.camera
+        second.errorOccurred.emit(1, "No camera permission")
         self.app.processEvents()
         self.assertFalse(second.running)
-        self.assertIn('permission', d.status.text())
+        self.assertIn("permission", cameraDialog.status.text())
         self.sources.pop()
-        d.start.click()
-        self.assertIsNone(d.camera)
-        self.assertIn('disconnected', d.status.text())
-        d.source.setCurrentIndex(0)
-        d.start.click()
-        third = d.camera
-        d.close()
+        cameraDialog.start.click()
+        self.assertIsNone(cameraDialog.camera)
+        self.assertIn("disconnected", cameraDialog.status.text())
+        cameraDialog.source.setCurrentIndex(0)
+        cameraDialog.start.click()
+        third = cameraDialog.camera
+        cameraDialog.close()
         self.assertFalse(third.running)
-        self.assertFalse(d.timer.isActive())
-        self.assertIsNone(d.transfer_path)
+        self.assertFalse(cameraDialog.timer.isActive())
+        self.assertIsNone(cameraDialog.transferPath)
 
-    def test_existing_jpeg_needs_no_camera(self):
+    def testExistingJpegNeedsNoCamera(self):
         self.sources.clear()
-        d = self.dialog()
-        self.assertFalse(d.start.isEnabled())
-        p = self.data / 'old.JPEG'
-        self.image.save(str(p), 'JPEG')
-        with patch.object(camera.QFileDialog, 'getOpenFileName', return_value=(str(p), '')):
-            d.choose.click()
-        self.assertIsNone(d.transfer_path)
-        self.assertTrue(d.send.isEnabled())
-        d.send.click()
-        self.assertEqual(d.transfer_path, p)
+        cameraDialog = self.dialog()
+        self.assertFalse(cameraDialog.start.isEnabled())
+        imagePath = self.data / "old.JPEG"
+        self.image.save(str(imagePath), "JPEG")
+        with patch.object(camera.QFileDialog, "getOpenFileName", return_value=(str(imagePath), "")):
+            cameraDialog.choose.click()
+        self.assertIsNone(cameraDialog.transferPath)
+        self.assertTrue(cameraDialog.send.isEnabled())
+        cameraDialog.send.click()
+        self.assertEqual(cameraDialog.transferPath, imagePath)
 
-    def test_reject_invalid_jpeg(self):
-        d = self.dialog()
-        p = self.data / 'png.jpg'
-        self.image.save(str(p), 'PNG')
-        with patch.object(camera.QFileDialog, 'getOpenFileName', return_value=(str(p), '')):
-            d.choose.click()
-        self.assertFalse(d.send.isEnabled())
-        self.assertIn('JPEG', d.status.text())
-        self.assertIsNone(d.transfer_path)
+    def testRejectInvalidJpeg(self):
+        cameraDialog = self.dialog()
+        imagePath = self.data / "png.jpg"
+        self.image.save(str(imagePath), "PNG")
+        with patch.object(camera.QFileDialog, "getOpenFileName", return_value=(str(imagePath), "")):
+            cameraDialog.choose.click()
+        self.assertFalse(cameraDialog.send.isEnabled())
+        self.assertIn("JPEG", cameraDialog.status.text())
+        self.assertIsNone(cameraDialog.transferPath)
 
-    def test_transfer_disabled_capture_still_works(self):
-        d = self.dialog(False)
-        self.start(d)
-        d.sink.image = self.image
-        d._frame()
-        d.capture.click()
-        self.assertTrue(d.photo.is_file())
-        self.assertFalse(d.send.isEnabled())
-        d._send()
-        self.assertIsNone(d.transfer_path)
-        self.assertTrue(d.isVisible())
+    def testTransferDisabledCaptureStillWorks(self):
+        cameraDialog = self.dialog(False)
+        self.start(cameraDialog)
+        cameraDialog.sink.image = self.image
+        cameraDialog._frame()
+        cameraDialog.capture.click()
+        self.assertTrue(cameraDialog.photo.is_file())
+        self.assertFalse(cameraDialog.send.isEnabled())
+        cameraDialog._send()
+        self.assertIsNone(cameraDialog.transferPath)
+        self.assertTrue(cameraDialog.isVisible())

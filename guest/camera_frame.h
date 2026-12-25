@@ -15,72 +15,104 @@
 #include <time.h>
 #include <unistd.h>
 
-enum { IFZ_CAM_WIDTH = 640, IFZ_CAM_HEIGHT = 480 };
-static uint8_t ifz_rgb[IFZ_CAM_HEIGHT][IFZ_CAM_WIDTH][3];
-static bool ifz_live;
+enum
+{
+    cameraWidth = 640,
+    cameraHeight = 480,
+    frameLifetimeSeconds = 2
+};
+
+static uint8_t cameraPixels[cameraHeight][cameraWidth][3];
+static bool cameraFrameAvailable;
+
+static void createCameraMarker(const char* environmentVariable)
+{
+    const char* markerPath = getenv(environmentVariable);
+    if (!markerPath || !*markerPath)
+    {
+        return;
+    }
+
+    int marker = open(markerPath, O_CREAT | O_WRONLY | O_CLOEXEC | O_NOFOLLOW, 0600);
+    if (marker >= 0)
+    {
+        close(marker);
+    }
+}
+
+static bool isFreshCameraFrame(int frameFile)
+{
+    struct stat fileInfo;
+    struct timespec currentTime;
+    if (fstat(frameFile, &fileInfo) != 0 || !S_ISREG(fileInfo.st_mode) ||
+        fileInfo.st_size != (off_t)sizeof(cameraPixels) ||
+        clock_gettime(CLOCK_REALTIME, &currentTime) != 0)
+    {
+        return false;
+    }
+
+    const time_t oldestSecond = currentTime.tv_sec - frameLifetimeSeconds;
+    return fileInfo.st_mtim.tv_sec <= currentTime.tv_sec &&
+           (fileInfo.st_mtim.tv_sec > oldestSecond ||
+            (fileInfo.st_mtim.tv_sec == oldestSecond &&
+             fileInfo.st_mtim.tv_nsec >= currentTime.tv_nsec));
+}
 
 /* The writer replaces the whole file. Pin the inode from the freshness check
  * through the last read, then release it before the guest does any conversion. */
-static bool ifz_read_frame(void)
+static bool readCameraFrame(void)
 {
-    const char *path = getenv("IFZ_CAMERA_FRAME");
-    struct stat st;
-    struct timespec now;
-    size_t used = 0;
-    int fd;
+    const char* framePath = getenv("IFZ_CAMERA_FRAME");
+    if (!framePath || !*framePath)
+    {
+        return false;
+    }
 
-    if (!path || !*path) {
-        return false;
-    }
     /* A request must reach the host even before the first frame exists. */
-    const char *request = getenv("IFZ_CAMERA_REQUEST");
-    if (request && *request) {
-        int marker = open(request, O_CREAT | O_WRONLY | O_CLOEXEC | O_NOFOLLOW, 0600);
-        if (marker >= 0) {
-            close(marker);
-        }
-    }
-    fd = open(path, O_RDONLY | O_NONBLOCK | O_CLOEXEC | O_NOFOLLOW);
-    if (fd < 0) {
+    createCameraMarker("IFZ_CAMERA_REQUEST");
+    int frameFile = open(framePath, O_RDONLY | O_NONBLOCK | O_CLOEXEC | O_NOFOLLOW);
+    if (frameFile < 0)
+    {
         return false;
     }
-    if (fstat(fd, &st) == 0 && S_ISREG(st.st_mode) &&
-        st.st_size == (off_t)sizeof(ifz_rgb) &&
-        clock_gettime(CLOCK_REALTIME, &now) == 0 &&
-        st.st_mtim.tv_sec <= now.tv_sec &&
-        (st.st_mtim.tv_sec > now.tv_sec - 2 ||
-         (st.st_mtim.tv_sec == now.tv_sec - 2 && st.st_mtim.tv_nsec >= now.tv_nsec))) {
-        while (used < sizeof(ifz_rgb)) {
-            ssize_t n = read(fd, (uint8_t *)&ifz_rgb + used, sizeof(ifz_rgb) - used);
-            if (n < 0 && errno == EINTR) {
+
+    size_t bytesRead = 0;
+    if (isFreshCameraFrame(frameFile))
+    {
+        while (bytesRead < sizeof(cameraPixels))
+        {
+            ssize_t chunkSize = read(frameFile, (uint8_t*)&cameraPixels + bytesRead,
+                                     sizeof(cameraPixels) - bytesRead);
+            if (chunkSize < 0 && errno == EINTR)
+            {
                 continue;
             }
-            if (n <= 0) {
+            if (chunkSize <= 0)
+            {
                 break;
             }
-            used += (size_t)n;
+            bytesRead = bytesRead + (size_t)chunkSize;
         }
     }
-    close(fd);
-    if (used == sizeof(ifz_rgb)) {
-        const char *receipt = getenv("IFZ_CAMERA_RECEIPT");
-        if (receipt && *receipt) {
-            int ack = open(receipt, O_CREAT | O_WRONLY | O_CLOEXEC | O_NOFOLLOW, 0600);
-            if (ack >= 0) {
-                close(ack);
-            }
-        }
+
+    close(frameFile);
+    if (bytesRead != sizeof(cameraPixels))
+    {
+        return false;
     }
-    return used == sizeof(ifz_rgb);
+
+    createCameraMarker("IFZ_CAMERA_RECEIPT");
+    return true;
 }
 
-/* cam_pixel is called only with x < w and y < h, including padded JPEG blocks.
- * Keep conversion, rotating sensors, row headers and all DMA limits in Qembian. */
-static inline void ifz_sample(unsigned x, unsigned y, unsigned w, unsigned h, uint8_t rgb[3])
+/* Qembian calls cam_pixel only inside the output bounds, including padded JPEG
+ * blocks. It retains control of conversion, rotation, row headers and DMA. */
+static inline void sampleCameraPixel(unsigned column, unsigned row, unsigned outputWidth,
+                                     unsigned outputHeight, uint8_t pixel[3])
 {
-    unsigned sx = (uint64_t)x * IFZ_CAM_WIDTH / w;
-    unsigned sy = (uint64_t)y * IFZ_CAM_HEIGHT / h;
+    unsigned sensorColumn = (uint64_t)column * cameraWidth / outputWidth;
+    unsigned sensorRow = (uint64_t)row * cameraHeight / outputHeight;
 
-    memcpy(rgb, ifz_rgb[sy][sx], 3);
+    memcpy(pixel, cameraPixels[sensorRow][sensorColumn], 3);
 }
 #endif

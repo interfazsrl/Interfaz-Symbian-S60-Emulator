@@ -1,8 +1,7 @@
 """Portable updates. Also runs from the staging directory without Qt or app imports."""
+
 import ctypes
-from ctypes import wintypes
 import os
-from pathlib import Path
 import re
 import shutil
 import stat
@@ -10,62 +9,93 @@ import subprocess
 import sys
 import time
 import zipfile
+from ctypes import wintypes
+from pathlib import Path
 
-NAME = 'Interfaz Symbian S60 Emulator'
-LAUNCHER = NAME + '.exe'
-PYTHON = 'runtime/pythonw.exe'
-STAGE_PREFIX = '.ifz-update-'
-REQUIRED = {'app.py', 'machine.py', 'setup_engine.py', 'studio/__init__.py', LAUNCHER, PYTHON,
-            'runtime/python.exe', 'runtime/python313.zip', 'runtime/python313.dll'}
-EXTRAS = {'studio.ico', 'Setup Engine.cmd', 'START HERE.txt', 'THIRD_PARTY.md',
-          'requirements-windows.txt', 'bridge.py'}
-FOLDERS = {'studio', 'guest', 'assets', 'vendor', 'docs', 'runtime'}
+NAME = "Interfaz Symbian S60 Emulator"
+LAUNCHER = NAME + ".exe"
+PYTHON = "runtime/pythonw.exe"
+STAGE_PREFIX = ".ifz-update-"
+REQUIRED = {
+    "app.py",
+    "machine.py",
+    "setup_engine.py",
+    "studio/__init__.py",
+    LAUNCHER,
+    PYTHON,
+    "runtime/python.exe",
+    "runtime/python313.zip",
+    "runtime/python313.dll",
+}
+EXTRAS = {
+    "studio.ico",
+    "Setup Engine.cmd",
+    "START HERE.txt",
+    "THIRD_PARTY.md",
+    "requirements-windows.txt",
+    "bridge.py",
+}
+FOLDERS = {"studio", "guest", "assets", "vendor", "docs", "runtime"}
 
 
 def portable(root):
-    if any((p / '.git').exists() for p in (root, *root.parents)):
+    if any((requiredFile / ".git").exists() for requiredFile in (root, *root.parents)):
         return False
-    return all((root / p).is_file() for p in REQUIRED)
+    return all((root / requiredFile).is_file() for requiredFile in REQUIRED)
 
 
 def allowed(parts):
-    if any(not s or s.startswith('.') or s.endswith((' ', '.')) or '\\' in s or
-           ':' in s or (os.name == 'nt' and os.path.isreserved(s)) for s in parts):
+    if any(
+        not pathSegment
+        or pathSegment.startswith(".")
+        or pathSegment.endswith((" ", "."))
+        or "\\" in pathSegment
+        or ":" in pathSegment
+        or (os.name == "nt" and os.path.isreserved(pathSegment))
+        for pathSegment in parts
+    ):
         return False
     if len(parts) == 1:
-        return parts[0] in REQUIRED | EXTRAS or bool(re.fullmatch(r'studio_\w+\.py', parts[0]))
+        return parts[0] in REQUIRED | EXTRAS or bool(re.fullmatch(r"studio_\w+\.py", parts[0]))
     return parts[0] in FOLDERS
 
 
 def extract(stage, version, cancel):
     """Only unpack files owned by the portable package, never user data."""
-    with zipfile.ZipFile(stage / 'package.zip') as archive:
+    with zipfile.ZipFile(stage / "package.zip") as archive:
         files = archive.infolist()
-        size = sum(f.file_size for f in files)
+        size = sum(archiveEntry.file_size for archiveEntry in files)
         if len(files) > 20000 or size > 2 * 1024**3:
-            raise ValueError('Package is too large.')
+            raise ValueError("Package is too large.")
         if shutil.disk_usage(stage).free < size * 2 + 16 * 1024**2:
-            raise ValueError('Not enough space to install the update.')
+            raise ValueError("Not enough space to install the update.")
         found = set()
         for entry in files:
             if cancel.is_set():
                 raise InterruptedError
-            folder, *parts = entry.orig_filename.split('/')
+            folder, *parts = entry.orig_filename.split("/")
             mode = stat.S_IFMT(entry.external_attr >> 16)
-            if (folder != NAME or not parts or not allowed(parts) or mode not in (0, stat.S_IFREG)
-                    or '\0' in entry.orig_filename):
-                raise ValueError('Invalid package path.')
-            dest = (stage / 'new').joinpath(*parts)
+            if (
+                folder != NAME
+                or not parts
+                or not allowed(parts)
+                or mode not in (0, stat.S_IFREG)
+                or "\0" in entry.orig_filename
+            ):
+                raise ValueError("Invalid package path.")
+            dest = (stage / "new").joinpath(*parts)
             dest.parent.mkdir(parents=True, exist_ok=True)
-            with archive.open(entry) as src, dest.open('xb') as out:
-                shutil.copyfileobj(src, out, 256 * 1024)
-            found.add('/'.join(parts))
+            with archive.open(entry) as sourceFile, dest.open("xb") as out:
+                shutil.copyfileobj(sourceFile, out, 256 * 1024)
+            found.add("/".join(parts))
     if not REQUIRED <= found:
-        raise ValueError('Incomplete emulator package.')
-    init = (stage / 'new/studio/__init__.py').read_text(encoding='utf-8')
-    if not re.search(r"""^__version__\s*=\s*['"]""" + re.escape(version) + r"""['"]\s*$""", init, re.M):
-        raise ValueError('Wrong package version.')
-    (stage / 'package.zip').unlink()
+        raise ValueError("Incomplete emulator package.")
+    init = (stage / "new/studio/__init__.py").read_text(encoding="utf-8")
+    if not re.search(
+        r"""^__version__\s*=\s*['"]""" + re.escape(version) + r"""['"]\s*$""", init, re.M
+    ):
+        raise ValueError("Wrong package version.")
+    (stage / "package.zip").unlink()
 
 
 class RecoveryNeeded(Exception):
@@ -73,26 +103,30 @@ class RecoveryNeeded(Exception):
 
 
 def install(stage, verify):
-    root, new = stage.parent, stage / 'new'
+    root, new = stage.parent, stage / "new"
     if not portable(root) or not portable(new):
-        raise ValueError('Portable installs only.')
+        raise ValueError("Portable installs only.")
     changes = []
-    temp = stage / 'next'
+    temp = stage / "next"
     try:
-        for source in new.rglob('*'):
+        for source in new.rglob("*"):
             if source.is_dir():
                 continue
-            rel = source.relative_to(new)
-            path = root / rel
-            if (not allowed(rel.parts) or path.resolve() != path or source.resolve() != source
-                    or (path.exists() and not path.is_file())):
-                raise ValueError('Unsafe package destination.')
+            relativePath = source.relative_to(new)
+            path = root / relativePath
+            if (
+                not allowed(relativePath.parts)
+                or path.resolve() != path
+                or source.resolve() != source
+                or (path.exists() and not path.is_file())
+            ):
+                raise ValueError("Unsafe package destination.")
             path.parent.mkdir(parents=True, exist_ok=True)
             # The installer runs on the staged interpreter, which cannot be moved yet.
             shutil.copyfile(source, temp)
             backup = None
             if path.exists():
-                backup = stage / 'backup' / rel
+                backup = stage / "backup" / relativePath
                 backup.parent.mkdir(parents=True, exist_ok=True)
                 path.replace(backup)
             changes.append((path, backup))
@@ -113,8 +147,8 @@ def install(stage, verify):
         raise
 
 
-def wait_exit(pid):
-    api = ctypes.WinDLL('kernel32', use_last_error=True)
+def waitExit(pid):
+    api = ctypes.WinDLL("kernel32", use_last_error=True)
     api.OpenProcess.restype = wintypes.HANDLE
     handle = api.OpenProcess(0x100000, False, pid)  # SYNCHRONIZE
     if not handle:
@@ -125,16 +159,30 @@ def wait_exit(pid):
         api.CloseHandle(wintypes.HANDLE(handle))
 
 
-def verify_install(root):
-    python = root / 'runtime/python.exe'
-    command = [python, '-B', '-X', 'utf8']
-    probe = ('import app, machine, sys\n'
-             'sys.exit(0 if machine.ready() and all((machine.Q / name).is_file() '
-             'for name in machine.QEMU_PROGRAMS) else 12)')
-    result = subprocess.run(command + ['-c', probe], cwd=root, timeout=60, creationflags=subprocess.CREATE_NO_WINDOW)
+def verifyInstall(root):
+    python = root / "runtime/python.exe"
+    command = [python, "-B", "-X", "utf8"]
+    probe = """
+import app
+import machine
+import sys
+
+engineReady = machine.ready() and all(
+    (machine.QEMU_DIRECTORY / programName).is_file()
+    for programName in machine.QEMU_PROGRAMS
+)
+sys.exit(0 if engineReady else 12)
+"""
+    result = subprocess.run(
+        command + ["-c", probe], cwd=root, timeout=60, creationflags=subprocess.CREATE_NO_WINDOW
+    )
     if result.returncode == 12:
-        subprocess.run(command + ['setup_engine.py'], cwd=root, check=True,
-                       creationflags=subprocess.CREATE_NEW_CONSOLE)
+        subprocess.run(
+            command + ["setup_engine.py"],
+            cwd=root,
+            check=True,
+            creationflags=subprocess.CREATE_NEW_CONSOLE,
+        )
     else:
         result.check_returncode()
 
@@ -142,38 +190,62 @@ def verify_install(root):
 def main():
     helper = Path(__file__).resolve()
     stage, root = helper.parent, helper.parent.parent
-    if helper.name != 'apply.py' or not stage.name.startswith(STAGE_PREFIX) or (root / '.git').exists():
+    if (
+        helper.name != "apply.py"
+        or not stage.name.startswith(STAGE_PREFIX)
+        or (root / ".git").exists()
+    ):
         return
     action, pid = sys.argv[1:3]
-    if action == 'finish':
-        if wait_exit(int(pid)):
+    if action == "finish":
+        if waitExit(int(pid)):
             for attempt in range(10):
                 try:
                     shutil.rmtree(stage)
                     break
                 except OSError:
                     # A scanner may still have the staged interpreter open.
-                    time.sleep(.25)
-        if sys.argv[3] == 'restart':
+                    time.sleep(0.25)
+        if sys.argv[3] == "restart":
             subprocess.Popen([root / LAUNCHER], cwd=root)
-    elif action == 'apply':
+    elif action == "apply":
         restart = False
-        if sys.stdin.buffer.readline() == b'install\n':
-            restart = wait_exit(int(pid))
+        if sys.stdin.buffer.readline() == b"install\n":
+            restart = waitExit(int(pid))
             if restart:
                 try:
-                    install(stage, verify_install)
+                    install(stage, verifyInstall)
                 except RecoveryNeeded:
-                    ctypes.windll.user32.MessageBoxW(None, f'Restore the backup in {stage}', NAME, 16)
+                    ctypes.windll.user32.MessageBoxW(
+                        None, f"Restore the backup in {stage}", NAME, 16
+                    )
                     return
                 except Exception:
-                    ctypes.windll.user32.MessageBoxW(None, 'Update failed. The previous version was restored.', NAME, 16)
+                    ctypes.windll.user32.MessageBoxW(
+                        None, "Update failed. The previous version was restored.", NAME, 16
+                    )
             else:
-                ctypes.windll.user32.MessageBoxW(None, 'The emulator is still open. Update cancelled.', NAME, 16)
+                ctypes.windll.user32.MessageBoxW(
+                    None, "The emulator is still open. Update cancelled.", NAME, 16
+                )
         # Windows locks the interpreter until this process exits.
-        subprocess.Popen([root / PYTHON, '-I', '-B', helper, 'finish', str(os.getpid()),
-                          'restart' if restart else 'cancel'], cwd=root)
+        if restart:
+            completionAction = "restart"
+        else:
+            completionAction = "cancel"
+        subprocess.Popen(
+            [
+                root / PYTHON,
+                "-I",
+                "-B",
+                helper,
+                "finish",
+                str(os.getpid()),
+                completionAction,
+            ],
+            cwd=root,
+        )
 
 
-if __name__ == '__main__':
+if __name__ == "__main__":
     main()

@@ -1,15 +1,15 @@
 """Replay MMC register and DMA transfers against the staged EKA1 controller."""
-from pathlib import Path
+
 import shutil
 import subprocess
 import tempfile
 import unittest
+from pathlib import Path
 
-from guest.camera_engine import _patch_mmc, _plan
+from guest.camera_engine import _patchMmc, _plan
 
-
-HW = Path(__file__).resolve().parents[1] / 'vendor/qembian/src/qemu-ngage/hw/arm'
-PLAN = '''
+ARM_HARDWARE_DIR = Path(__file__).resolve().parents[1] / "vendor/qembian/src/qemu-ngage/hw/arm"
+PLAN = """
 rule c_COMPILER
  command = cc $in -o $out
 rule c_LINKER_RSP
@@ -17,10 +17,10 @@ rule c_LINKER_RSP
 build hw_arm_ngage_mmc.c.o: c_COMPILER hw/arm/ngage_mmc.c || generate
 build hw_arm_ngage_cam.c.o: c_COMPILER hw/arm/ngage_cam.c
 build qemu-system-arm: c_LINKER_RSP soc.o hw_arm_ngage_mmc.c.o hw_arm_ngage_cam.c.o
-'''
+"""
 
 # Back the real FIFO and DMA logic with a synthetic eight-sector card and RAM.
-STUBS = r'''
+STUBS = r"""
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -43,9 +43,9 @@ static uint8_t card[8 * 512], ram[512];
 static uint32_t ldl_le_p(const uint8_t *p) { uint32_t v; memcpy(&v, p, 4); return v; }
 static void stl_le_p(uint8_t *p, uint32_t v) { memcpy(p, &v, 4); }
 #define ldl_be_p(p) ldl_le_p(p)
-'''
+"""
 
-TRANSFERS = r'''
+TRANSFERS = r"""
 static NgageMmc s;
 static void command(unsigned cmd, unsigned sector, unsigned go)
 {
@@ -119,43 +119,59 @@ int main(void)
     CHECK(!s.reading && !s.multi);
     return 0;
 }
-'''
+"""
 
 
 class MmcEngineTests(unittest.TestCase):
-    def test_mmc_only_replaces_the_selected_link_input(self):
+    def testMmcOnlyReplacesTheSelectedLinkInput(self):
         for camera in (False, True):
-            sources, rules = _plan(PLAN, 'qemu-system-arm', 'tmp', camera=camera, mmc=True)
-            self.assertEqual(sources['mmc'], 'hw/arm/ngage_mmc.c')
-            self.assertIn('build tmp/mmc.o: c_COMPILER tmp/mmc.c', rules)
-            self.assertNotIn('hw_arm_ngage_mmc.c.o', rules)
-            cam = 'tmp/camera.o' if camera else 'hw_arm_ngage_cam.c.o'
-            self.assertIn('build tmp/engine: c_LINKER_RSP soc.o tmp/mmc.o ' + cam, rules)
-        sources, rules = _plan(PLAN, 'qemu-system-arm', 'tmp')
-        self.assertNotIn('mmc', sources)
-        self.assertIn('hw_arm_ngage_mmc.c.o', rules)
+            sources, rules = _plan(PLAN, "qemu-system-arm", "tmp", camera=camera, mmc=True)
+            self.assertEqual(sources["mmc"], "hw/arm/ngage_mmc.c")
+            self.assertIn("build tmp/mmc.o: c_COMPILER tmp/mmc.c", rules)
+            self.assertNotIn("hw_arm_ngage_mmc.c.o", rules)
+            if camera:
+                cam = "tmp/camera.o"
+            else:
+                cam = "hw_arm_ngage_cam.c.o"
+            self.assertIn("build tmp/engine: c_LINKER_RSP soc.o tmp/mmc.o " + cam, rules)
+        sources, rules = _plan(PLAN, "qemu-system-arm", "tmp")
+        self.assertNotIn("mmc", sources)
+        self.assertIn("hw_arm_ngage_mmc.c.o", rules)
         with self.assertRaises(RuntimeError):
-            _plan(PLAN.replace('ngage_mmc', 'unknown'), 'qemu-system-arm', 'tmp', mmc=True)
+            _plan(PLAN.replace("ngage_mmc", "unknown"), "qemu-system-arm", "tmp", mmc=True)
 
-    def test_patch_rejects_an_unknown_controller(self):
-        source = (HW / 'ngage_mmc.c').read_text(encoding='utf-8')
-        self.assertNotEqual(_patch_mmc(source), source)
+    def testPatchRejectsAnUnknownController(self):
+        source = (ARM_HARDWARE_DIR / "ngage_mmc.c").read_text(encoding="utf-8")
+        self.assertNotEqual(_patchMmc(source), source)
         with self.assertRaises(RuntimeError):
-            _patch_mmc('/* missing controller */')
+            _patchMmc("/* missing controller */")
 
-    def test_dma_round_trip(self):
-        cc = shutil.which('cc') or shutil.which('clang') or shutil.which('gcc')
-        if not cc and not shutil.which('cl'):
-            self.skipTest('Needs a C11 compiler')
-        header = (HW / 'ngage_mmc.h').read_text(encoding='utf-8').replace('#include "system/memory.h"', '')
-        source = _patch_mmc((HW / 'ngage_mmc.c').read_text(encoding='utf-8'))
-        registers = source[source.index('#define MMC_BLK'):source.index('static const MemoryRegionOps mmc_ops')]
-        dma = source[source.index('static bool dma_is_fifo'):source.index('static const MemoryRegionOps dma_ops')]
+    def testDmaRoundTrip(self):
+        compiler = shutil.which("cc") or shutil.which("clang") or shutil.which("gcc")
+        if not compiler and not shutil.which("cl"):
+            self.skipTest("Needs a C11 compiler")
+        header = (
+            (ARM_HARDWARE_DIR / "ngage_mmc.h")
+            .read_text(encoding="utf-8")
+            .replace('#include "system/memory.h"', "")
+        )
+        source = _patchMmc((ARM_HARDWARE_DIR / "ngage_mmc.c").read_text(encoding="utf-8"))
+        registers = source[
+            source.index("#define MMC_BLK") : source.index("static const MemoryRegionOps mmc_ops")
+        ]
+        dma = source[
+            source.index("static bool dma_is_fifo") : source.index(
+                "static const MemoryRegionOps dma_ops"
+            )
+        ]
         with tempfile.TemporaryDirectory() as temp:
-            program = Path(temp) / 'controller.exe'
-            (Path(temp) / 'test.c').write_text(
-                '\n'.join([STUBS, header, registers, dma, TRANSFERS]), encoding='utf-8')
-            args = ([cc, '-std=c11', 'test.c', '-o', program.name] if cc else
-                    ['cl', '/nologo', 'test.c', '/Fe:' + program.name])
+            program = Path(temp) / "controller.exe"
+            (Path(temp) / "test.c").write_text(
+                "\n".join([STUBS, header, registers, dma, TRANSFERS]), encoding="utf-8"
+            )
+            if compiler:
+                args = [compiler, "-std=c11", "test.c", "-o", program.name]
+            else:
+                args = ["cl", "/nologo", "test.c", "/Fe:" + program.name]
             subprocess.run(args, cwd=temp, check=True, timeout=30)
             subprocess.run([program], cwd=temp, check=True, timeout=10)

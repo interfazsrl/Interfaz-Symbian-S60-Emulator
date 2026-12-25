@@ -5,106 +5,187 @@
 #include <videodriver.h>
 
 class DLcd3250 : public DTableStubChannel
+{
+    enum
     {
+        scratchPageBytes = 4096,
+        defaultMode = 11
+    };
+
 public:
-    DLcd3250(DTableStubFactory* f) : DTableStubChannel(f), page(NULL), mode(11), rotation(0) {}
+    DLcd3250(DTableStubFactory* factory)
+        : DTableStubChannel(factory), scratchPage(NULL), displayMode(defaultMode), rotation(0)
+    {
+    }
+
     virtual ~DLcd3250()
+    {
+        if (scratchPage)
         {
-        if (page)
-            {
             NKern::ThreadEnterCS();
-            page->Close(NULL);
-            Epoc::FreePhysicalRam(phys, 4096);
+            scratchPage->Close(NULL);
+            Epoc::FreePhysicalRam(physicalAddress, scratchPageBytes);
             NKern::ThreadLeaveCS();
-            }
         }
-    virtual TInt DoCreate(TInt unit, const TDesC8* info, const TVersion& version)
+    }
+
+    virtual TInt DoCreate(TInt unit, const TDesC8* channelInfo, const TVersion& version)
+    {
+        TInt result = DTableStubChannel::DoCreate(unit, channelInfo, version);
+        if (result)
         {
-        TInt r = DTableStubChannel::DoCreate(unit, info, version);
-        if (r) return r;
-        fb = 0;
+            return result;
+        }
+        frameBufferAddress = 0;
         NKern::ThreadEnterCS();
-        r = Epoc::AllocPhysicalRam(4096, phys);
-        if (r == KErrNone)
-            {
-            r = DPlatChunkHw::New(page, phys, 4096, EMapAttrUserRw | EMapAttrBufferedC);
-            if (r) Epoc::FreePhysicalRam(phys, 4096);
-            }
-        NKern::ThreadLeaveCS();
-        if (r) return r;
-        s = (volatile TUint32*)page->LinearAddress();
-        memclr((TAny*)s, 4096);
-        return KErrNone;
-        }
-    virtual TInt Request(TInt fn, TAny* a1, TAny* a2)
+        result = Epoc::AllocPhysicalRam(scratchPageBytes, physicalAddress);
+        if (result == KErrNone)
         {
-        switch (fn)
+            result = DPlatChunkHw::New(scratchPage, physicalAddress, scratchPageBytes,
+                                       EMapAttrUserRw | EMapAttrBufferedC);
+            if (result)
             {
+                Epoc::FreePhysicalRam(physicalAddress, scratchPageBytes);
+            }
+        }
+        NKern::ThreadLeaveCS();
+        if (result)
+        {
+            return result;
+        }
+        scratchWords = (volatile TUint32*)scratchPage->LinearAddress();
+        memclr((TAny*)scratchWords, scratchPageBytes);
+        return KErrNone;
+    }
+
+    virtual TInt Request(TInt requestCode, TAny* firstArgument, TAny* secondArgument)
+    {
+        switch (requestCode)
+        {
             case 0x1001:
-                {
-                TVideoInfoV01Buf buf;
-                TInt r = Kern::HalFunction(EHalGroupDisplay, EDisplayHalCurrentModeInfo, &buf, NULL);
-                if (r) return r;
-                fb = buf().iVideoAddress;
-                if (!fb) return KErrNotReady;
-                // ScDv reserves a 32-byte prefix. The page-rounded panel has
-                // 1024 spare bytes and the HAL mapping remains page-aligned.
-                TUint32 base = ReadReg(KHwBaseClcd, 1);
-                if (base && (base & 4095) == 0) WriteReg(KHwBaseClcd, 1, base + 32);
-                TUint32 addresses[2] = {fb, (TUint32)s};
-                return Kern::ThreadRawWrite(&Kern::CurrentThread(), a1, addresses, sizeof(addresses));
-                }
-            case 0x1002: return KErrNone;
-            case 0x100c: s[0] = fb; return KErrNone;
-            case 0x2001:
-                if (!Supported(s[9])) return KErrNotSupported;
-                s[0] = (TUint32)s + 0x8e0;
-                s[1] = 0;
-                s[2] = 11;
-                s[3] = 0xc80;
-                s[4] = s[5] = s[6] = s[7] = s[8] = 1;
+                return writeBufferAddresses(firstArgument);
+            case 0x1002:
                 return KErrNone;
-            case 0x2002: return KErrNotSupported;
-            case 0x2003: case 0x2005: s[0] = mode; return KErrNone;
-            case 0x2004: s[0xf60/4] = 0; return KErrNone;
-            case 0x2006: s[0] = 11; return KErrNone;
-            case 0x2007: s[1] = Supported(s[0]); return KErrNone;
+            case 0x100c:
+                scratchWords[0] = frameBufferAddress;
+                return KErrNone;
+            case 0x2001:
+                if (!isModeSupported(scratchWords[9]))
+                {
+                    return KErrNotSupported;
+                }
+                scratchWords[0] = (TUint32)scratchWords + 0x8e0;
+                scratchWords[1] = 0;
+                scratchWords[2] = defaultMode;
+                scratchWords[3] = 0xc80;
+                // Keep the original write and read order on the shared page.
+                scratchWords[8] = 1;
+                for (TInt wordIndex = 7; wordIndex >= 4; wordIndex = wordIndex - 1)
+                {
+                    scratchWords[wordIndex] = scratchWords[wordIndex + 1];
+                }
+                return KErrNone;
+            case 0x2002:
+                return KErrNotSupported;
+            case 0x2003:
+            case 0x2005:
+                scratchWords[0] = displayMode;
+                return KErrNone;
+            case 0x2004:
+                scratchWords[0xf60 / 4] = 0;
+                return KErrNone;
+            case 0x2006:
+                scratchWords[0] = defaultMode;
+                return KErrNone;
+            case 0x2007:
+                scratchWords[1] = isModeSupported(scratchWords[0]);
+                return KErrNone;
             case 0x2008:
-                if (!Supported(s[0])) return KErrNotSupported;
-                mode = s[0]; return KErrNone;
-            case 0x2009: s[0] = rotation; return KErrNone;
+                if (!isModeSupported(scratchWords[0]))
+                {
+                    return KErrNotSupported;
+                }
+                displayMode = scratchWords[0];
+                return KErrNone;
+            case 0x2009:
+                scratchWords[0] = rotation;
+                return KErrNone;
             case 0x200a:
-                if (s[0] > 3) return KErrArgument;
+                if (scratchWords[0] > 3)
+                {
+                    return KErrArgument;
+                }
                 // ScDv writes 208 pixels per row in landscape and 176 in
                 // portrait. The virtual LCD rotates that memory layout
                 // back onto the portrait panel, including on camera exit.
-                rotation = s[0];
+                rotation = scratchWords[0];
                 WriteReg(KHwBaseClcd, 4, (4 - rotation) & 3);
                 return KErrNone;
-            default: return DTableStubChannel::Request(fn, a1, a2);
-            }
+            default:
+                return DTableStubChannel::Request(requestCode, firstArgument, secondArgument);
         }
+    }
+
 private:
-    static TBool Supported(TUint32 m) { return m == 7 || m == 10 || m == 11; }
-    TPhysAddr phys;
-    DPlatChunkHw* page;
-    TUint32 fb, mode, rotation;
-    volatile TUint32* s;
-    };
+    TInt writeBufferAddresses(TAny* outputAddresses)
+    {
+        TVideoInfoV01Buf displayInfo;
+        TInt result =
+            Kern::HalFunction(EHalGroupDisplay, EDisplayHalCurrentModeInfo, &displayInfo, NULL);
+        if (result)
+        {
+            return result;
+        }
+        frameBufferAddress = displayInfo().iVideoAddress;
+        if (!frameBufferAddress)
+        {
+            return KErrNotReady;
+        }
+        // ScDv reserves a 32-byte prefix. The page-rounded panel has
+        // 1024 spare bytes and the HAL mapping remains page-aligned.
+        TUint32 panelBaseAddress = ReadReg(KHwBaseClcd, 1);
+        if (panelBaseAddress && (panelBaseAddress & (scratchPageBytes - 1)) == 0)
+        {
+            WriteReg(KHwBaseClcd, 1, panelBaseAddress + 32);
+        }
+        TUint32 addresses[2] = {frameBufferAddress, (TUint32)scratchWords};
+        return Kern::ThreadRawWrite(&Kern::CurrentThread(), outputAddresses, addresses,
+                                    sizeof(addresses));
+    }
+
+    static TBool isModeSupported(TUint32 requestedMode)
+    {
+        return requestedMode == 7 || requestedMode == 10 || requestedMode == defaultMode;
+    }
+
+    TPhysAddr physicalAddress;
+    DPlatChunkHw* scratchPage;
+    TUint32 frameBufferAddress;
+    TUint32 displayMode;
+    TUint32 rotation;
+    volatile TUint32* scratchWords;
+};
 
 class DLcd3250Factory : public DTableStubFactory
-    {
+{
 public:
-    DLcd3250Factory(const TDesC& name) : DTableStubFactory(name, NULL, 0, ETrue, ETrue) {}
-    virtual TInt Create(DLogicalChannelBase*& channel)
-        {
-        channel = new DLcd3250(this);
-        return channel ? KErrNone : KErrNoMemory;
-        }
-    };
-
-_LIT(KLcdName, "Lcd");
-DECLARE_STANDARD_LDD()
+    DLcd3250Factory(const TDesC& name) : DTableStubFactory(name, NULL, 0, ETrue, ETrue)
     {
-    return new DLcd3250Factory(KLcdName);
     }
+
+    virtual TInt Create(DLogicalChannelBase*& channel)
+    {
+        channel = new DLcd3250(this);
+        if (!channel)
+        {
+            return KErrNoMemory;
+        }
+        return KErrNone;
+    }
+};
+
+_LIT(driverName, "Lcd");
+DECLARE_STANDARD_LDD()
+{
+    return new DLcd3250Factory(driverName);
+}

@@ -1,20 +1,39 @@
 """Non-blocking resource controls and per-session metrics."""
+
 from collections import deque
 from math import atan2, degrees, isfinite
 from time import monotonic
 
-from PySide6.QtCore import Qt, QPointF, QRectF, QTimer, QSignalBlocker
-from PySide6.QtGui import QPainter, QColor, QPen, QPainterPath, QLinearGradient
-from PySide6.QtWidgets import (QWidget, QVBoxLayout, QHBoxLayout, QGridLayout, QStackedWidget,
-                               QButtonGroup, QComboBox, QSpinBox, QSlider, QLineEdit, QTreeWidget,
-                               QTreeWidgetItem, QHeaderView, QAbstractItemView, QPlainTextEdit,
-                               QMessageBox, QScrollArea, QSizePolicy, QDial)
+from PySide6.QtCore import QPointF, QRectF, QSignalBlocker, Qt, QTimer
+from PySide6.QtGui import QColor, QLinearGradient, QPainter, QPainterPath, QPen
+from PySide6.QtWidgets import (
+    QAbstractItemView,
+    QButtonGroup,
+    QComboBox,
+    QDial,
+    QGridLayout,
+    QHBoxLayout,
+    QHeaderView,
+    QLineEdit,
+    QMessageBox,
+    QPlainTextEdit,
+    QScrollArea,
+    QSizePolicy,
+    QSlider,
+    QSpinBox,
+    QStackedWidget,
+    QTreeWidget,
+    QTreeWidgetItem,
+    QVBoxLayout,
+    QWidget,
+)
 
 import studio_gravity
+
 from . import resources
 from .design import button, label, panel
 
-MISSING = '—'
+MISSING = "—"
 STYLE = """
 #resourceNav {background:#f6f4f1; border-right:1px solid #e8e5e0;}
 #resourceNav QPushButton {border:none; text-align:left; background:transparent;
@@ -40,23 +59,31 @@ def number(value):
     return type(value) in (float, int) and 0 <= value < 1e17 and isfinite(value)
 
 
-def size(value, unit='MB'):
+def size(value, unit="MB"):
     if not number(value):
         return MISSING
-    units = ('B', 'KB', 'MB', 'GB', 'TB')
-    i = units.index(unit)
-    while value >= 1024 and i+1 < len(units):
-        i += 1
-        value /= 1024
-    return (f'{value:.1f}' if 0 < value < 100 else f'{value:.0f}') + ' ' + units[i]
+    units = ("B", "KB", "MB", "GB", "TB")
+    index = units.index(unit)
+    while value >= 1024 and index + 1 < len(units):
+        index = index + 1
+        value = value / 1024
+    if 0 < value < 100:
+        formattedValue = f"{value:.1f}"
+    else:
+        formattedValue = f"{value:.0f}"
+    return formattedValue + " " + units[index]
 
 
 def rate(value):
-    return size(value, 'B') + '/s' if number(value) else MISSING
+    if number(value):
+        return size(value, "B") + "/s"
+    else:
+        return MISSING
 
 
 class Trend(QWidget):
     """The last minute of samples. Missing samples break the line."""
+
     def __init__(self, title, color, ceiling=0):
         super().__init__()
         self.title = title
@@ -69,28 +96,31 @@ class Trend(QWidget):
         self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
 
     def push(self, value, text):
-        self.samples.append(value if number(value) else None)
+        if number(value):
+            self.samples.append(value)
+        else:
+            self.samples.append(None)
         self.text = text
         self.setAccessibleDescription(text)
         self.update()
 
     def paintEvent(self, event):
-        p = QPainter(self)
-        p.setRenderHint(QPainter.Antialiasing)
-        r = self.rect().adjusted(1, 0, -1, -2)
-        p.setPen(self.palette().windowText().color())
-        p.drawText(r, Qt.AlignLeft | Qt.AlignTop, self.title)
-        f = p.font()
-        f.setBold(True)
-        p.setFont(f)
-        p.setPen(self.palette().windowText().color())
-        p.drawText(r, Qt.AlignTop | Qt.AlignRight, self.text)
-        r.setTop(p.fontMetrics().height()+12)
-        p.setPen(QPen(QColor(145,140,130,65), 1))
-        for y in (r.top(), r.center().y(), r.bottom()):
-            p.drawLine(r.left(), y, r.right(), y)
-        maximum = max([self.ceiling, 1] + [v for v in self.samples if v is not None])
-        fill = QLinearGradient(0, r.top(), 0, r.bottom())
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.Antialiasing)
+        chartBounds = self.rect().adjusted(1, 0, -1, -2)
+        painter.setPen(self.palette().windowText().color())
+        painter.drawText(chartBounds, Qt.AlignLeft | Qt.AlignTop, self.title)
+        chartFont = painter.font()
+        chartFont.setBold(True)
+        painter.setFont(chartFont)
+        painter.setPen(self.palette().windowText().color())
+        painter.drawText(chartBounds, Qt.AlignTop | Qt.AlignRight, self.text)
+        chartBounds.setTop(painter.fontMetrics().height() + 12)
+        painter.setPen(QPen(QColor(145, 140, 130, 65), 1))
+        for positionY in (chartBounds.top(), chartBounds.center().y(), chartBounds.bottom()):
+            painter.drawLine(chartBounds.left(), positionY, chartBounds.right(), positionY)
+        maximum = max([self.ceiling, 1] + [value for value in self.samples if value is not None])
+        fill = QLinearGradient(0, chartBounds.top(), 0, chartBounds.bottom())
         tint = QColor(self.color)
         tint.setAlpha(55)
         fill.setColorAt(0, tint)
@@ -98,10 +128,15 @@ class Trend(QWidget):
         fill.setColorAt(1, tint)
         path = QPainterPath()
         start = None
-        for i, v in enumerate([*self.samples, None]):
-            if v is not None:
-                x = r.right() - (len(self.samples)-1-i) * (r.width()-1) / 60
-                point = QPointF(x, r.bottom() - v/maximum*(r.height()-1))
+        for index, value in enumerate([*self.samples, None]):
+            if value is not None:
+                positionX = (
+                    chartBounds.right()
+                    - (len(self.samples) - 1 - index) * (chartBounds.width() - 1) / 60
+                )
+                point = QPointF(
+                    positionX, chartBounds.bottom() - value / maximum * (chartBounds.height() - 1)
+                )
                 if start is None:
                     start = point
                     path.moveTo(point)
@@ -109,15 +144,15 @@ class Trend(QWidget):
                     path.lineTo(point)
             elif start is not None:
                 area = QPainterPath(path)
-                area.lineTo(point.x(), r.bottom())
-                area.lineTo(start.x(), r.bottom())
-                p.fillPath(area, fill)
-                p.setPen(QPen(self.color, 2))
-                p.drawPath(path)
-                p.drawEllipse(point, 1.3, 1.3)
+                area.lineTo(point.x(), chartBounds.bottom())
+                area.lineTo(start.x(), chartBounds.bottom())
+                painter.fillPath(area, fill)
+                painter.setPen(QPen(self.color, 2))
+                painter.drawPath(path)
+                painter.drawEllipse(point, 1.3, 1.3)
                 path = QPainterPath()
                 start = None
-        p.end()
+        painter.end()
 
 
 def row(layout, caption, field, visible=True):
@@ -135,7 +170,7 @@ def row(layout, caption, field, visible=True):
 
 
 def metric(layout, name, visible=True):
-    return row(layout, name, label(MISSING, 'metricValue'), visible)
+    return row(layout, name, label(MISSING, "metricValue"), visible)
 
 
 def choice(layout, title, options):
@@ -154,36 +189,44 @@ def stepper(title, minimum, maximum, unit, width):
     spin.setAccessibleName(title)
     spin.setAlignment(Qt.AlignCenter)
     spin.setKeyboardTracking(False)
-    box = panel('dimension')
+    box = panel("dimension")
     box.setMinimumWidth(width)
     spin.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Fixed)
     line = QHBoxLayout(box)
     line.setContentsMargins(2, 2, 2, 2)
     line.setSpacing(0)
-    for sign, step, name in (('−', spin.stepDown, 'Decrease'), ('+', spin.stepUp, 'Increase')):
+    for sign, step, name in (("−", spin.stepDown, "Decrease"), ("+", spin.stepUp, "Increase")):
         control = button(sign, step)
         control.setAutoRepeat(True)
-        control.setAccessibleName(name + ' ' + title)
+        control.setAccessibleName(name + " " + title)
         line.addWidget(control)
     line.insertWidget(1, spin, 1)
     box.setFocusProxy(spin)
     return spin, box
 
 
-def limit(layout, title, minimum, maximum, unit, automatic='Auto'):
+def limit(layout, title, minimum, maximum, unit, automatic="Auto"):
     """A distinct uncapped setting followed by all valid limits."""
-    spin, box = stepper(title, minimum-1, maximum, unit, 180)
+    spin, box = stepper(title, minimum - 1, maximum, unit, 180)
     spin.setSpecialValueText(automatic)
     line = QHBoxLayout()
     text = label(title)
     text.setBuddy(spin)
     line.addWidget(text)
     line.addStretch()
-    reset = button(automatic, lambda: spin.setValue(spin.minimum()), 'subtle')
-    reset.setAccessibleName(title + ' · ' + automatic)
+
+    def restoreAutomaticLimit():
+        return spin.setValue(spin.minimum())
+
+    reset = button(automatic, restoreAutomaticLimit, "subtle")
+    reset.setAccessibleName(title + " · " + automatic)
     reset.hide()
-    spin.valueChanged.connect(lambda value: reset.setVisible(value != spin.minimum()))
-    spin.reset_button = reset
+
+    def updateResetVisibility(value):
+        return reset.setVisible(value != spin.minimum())
+
+    spin.valueChanged.connect(updateResetVisibility)
+    spin.resetButton = reset
     line.addWidget(reset)
     line.addWidget(box)
     layout.addLayout(line)
@@ -192,19 +235,20 @@ def limit(layout, title, minimum, maximum, unit, automatic='Auto'):
 
 class AngleDial(QDial):
     """Clockwise rotation with portrait at the top."""
+
     def __init__(self):
         super().__init__()
         self.setRange(0, 359)
         self.setWrapping(True)
         self.setPageStep(15)
-        self.setAccessibleName('Phone rotation')
+        self.setAccessibleName("Phone rotation")
         self.setCursor(Qt.PointingHandCursor)
         self.setFixedSize(196, 196)
 
     def point(self, event):
-        p = event.position() - QRectF(self.rect()).center()
-        if p.manhattanLength() > 5:
-            self.setValue(round(degrees(atan2(p.x(), -p.y()))) % 360)
+        relativePoint = event.position() - QRectF(self.rect()).center()
+        if relativePoint.manhattanLength() > 5:
+            self.setValue(round(degrees(atan2(relativePoint.x(), -relativePoint.y()))) % 360)
 
     def mousePressEvent(self, event):
         if event.button() == Qt.LeftButton:
@@ -221,28 +265,39 @@ class AngleDial(QDial):
             self.setSliderDown(False)
 
     def paintEvent(self, event):
-        p = QPainter(self)
-        p.setRenderHint(QPainter.Antialiasing)
-        p.translate(QRectF(self.rect()).center())
-        p.setPen(QPen(QColor('#ff4800' if self.hasFocus() else '#e6e3df'), 2))
-        p.drawEllipse(QPointF(), 87, 87)
-        for i in range(24):
-            p.setPen(QPen(QColor('#716a62' if i % 6 == 0 else '#d3cec7'), 2))
-            p.drawLine(0, -85, 0, -76 if i % 6 == 0 else -81)
-            p.rotate(15)
-        p.rotate(self.value())
-        p.setPen(Qt.NoPen)
-        p.setBrush(QColor('#ff4800'))
-        p.drawEllipse(QPointF(0, -87), 7, 7)
-        p.setBrush(QColor('#34312e'))
-        p.drawRoundedRect(QRectF(-25, -49, 50, 98), 8, 8)
-        p.setBrush(QColor('#fff2ea'))
-        p.drawRoundedRect(QRectF(-21, -37, 42, 69), 3, 3)
-        p.setPen(QPen(QColor('#ff4800'), 3, Qt.SolidLine, Qt.RoundCap))
-        p.drawLine(-6, -43, 6, -43)
-        p.setPen(QPen(QColor('#fff2ea'), 2))
-        p.drawEllipse(QPointF(0, 40), 3, 3)
-        p.end()
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.Antialiasing)
+        painter.translate(QRectF(self.rect()).center())
+        if self.hasFocus():
+            outlineColor = "#ff4800"
+        else:
+            outlineColor = "#e6e3df"
+        painter.setPen(QPen(QColor(outlineColor), 2))
+        painter.drawEllipse(QPointF(), 87, 87)
+        for index in range(24):
+            if index % 6 == 0:
+                tickColor = "#716a62"
+            else:
+                tickColor = "#d3cec7"
+            painter.setPen(QPen(QColor(tickColor), 2))
+            if index % 6 == 0:
+                painter.drawLine(0, -85, 0, (-76))
+            else:
+                painter.drawLine(0, -85, 0, (-81))
+            painter.rotate(15)
+        painter.rotate(self.value())
+        painter.setPen(Qt.NoPen)
+        painter.setBrush(QColor("#ff4800"))
+        painter.drawEllipse(QPointF(0, -87), 7, 7)
+        painter.setBrush(QColor("#34312e"))
+        painter.drawRoundedRect(QRectF(-25, -49, 50, 98), 8, 8)
+        painter.setBrush(QColor("#fff2ea"))
+        painter.drawRoundedRect(QRectF(-21, -37, 42, 69), 3, 3)
+        painter.setPen(QPen(QColor("#ff4800"), 3, Qt.SolidLine, Qt.RoundCap))
+        painter.drawLine(-6, -43, 6, -43)
+        painter.setPen(QPen(QColor("#fff2ea"), 2))
+        painter.drawEllipse(QPointF(0, 40), 3, 3)
+        painter.end()
 
 
 class ProcessItem(QTreeWidgetItem):
@@ -261,33 +316,34 @@ class ResourcePanel(QWidget):
         self.host, self.phone = host, phone
         self.worker = None
         self.latest = {}
-        self.last_sample = 0
+        self.lastSample = 0
         self.details = False
         self.timer = QTimer(self)
         self.timer.setInterval(1000)
         self.timer.timeout.connect(self.tick)
-        from .design import theme_css
-        self.setStyleSheet(theme_css(STYLE))
+        from .design import themeCss
+
+        self.setStyleSheet(themeCss(STYLE))
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(0)
-        head = panel('resourceHead')
+        head = panel("resourceHead")
         top = QHBoxLayout(head)
         top.setContentsMargins(20, 15, 20, 15)
-        top.addWidget(label(phone.display_name, 'title'))
-        self.status = label('Stopped', 'resourceStatus')
+        top.addWidget(label(phone.displayName, "title"))
+        self.status = label("Stopped", "resourceStatus")
         top.addWidget(self.status)
         top.addStretch()
         self.profile = QComboBox()
-        self.profile.setAccessibleName('Performance profile')
-        self.profile.addItems(['Original', 'Performance', 'Custom'])
+        self.profile.setAccessibleName("Performance profile")
+        self.profile.addItems(["Original", "Performance", "Custom"])
         self.profile.setMinimumWidth(156)
         top.addWidget(self.profile)
         layout.addWidget(head)
         body = QHBoxLayout()
         body.setSpacing(0)
         layout.addLayout(body, 1)
-        nav = panel('resourceNav')
+        nav = panel("resourceNav")
         side = QVBoxLayout(nav)
         side.setContentsMargins(10, 12, 10, 12)
         side.setSpacing(4)
@@ -297,11 +353,25 @@ class ResourcePanel(QWidget):
         self.tabs = {}
         self.pages = {}
         self.group = QButtonGroup(self)
-        for title in ('Overview', 'CPU', 'RAM', 'Graphics', 'Sensors', 'Storage', 'Processes',
-                      'Network', 'Audio', 'Diagnostics'):
-            if title == 'Sensors' and not resources.has_accelerometer(phone):
+        for title in (
+            "Overview",
+            "CPU",
+            "RAM",
+            "Graphics",
+            "Sensors",
+            "Storage",
+            "Processes",
+            "Network",
+            "Audio",
+            "Diagnostics",
+        ):
+            if title == "Sensors" and not resources.hasAccelerometer(phone):
                 continue
-            tab = button(title, lambda checked=False, t=title: self.select(t))
+
+            def selectResourceTab(checked=False, tabTitle=title):
+                return self.select(tabTitle)
+
+            tab = button(title, selectResourceTab)
             tab.setMinimumWidth(126)
             tab.setCheckable(True)
             tab.setFocusPolicy(Qt.StrongFocus)
@@ -319,137 +389,174 @@ class ResourcePanel(QWidget):
             column.setSpacing(12)
             self.pages[title] = column
         side.addStretch()
-        self.message = label('', 'saved')
+        self.message = label("", "saved")
         self.message.setWordWrap(True)
-        self.build_charts()
-        self.build_settings()
-        if 'Sensors' in self.pages:
-            self.build_sensors()
-        self.build_processes()
+        self.buildCharts()
+        self.buildSettings()
+        if "Sensors" in self.pages:
+            self.buildSensors()
+        self.buildProcesses()
         if phone.legacy or not phone.engine:
-            self.tabs['Processes'].hide()
-        self.profile.currentTextChanged.connect(self.choose_profile)
-        self.set_settings(settings)
-        self.cpu_notice.hide()
-        self.select('Overview' if getattr(host, 'worker', None) else 'CPU')
+            self.tabs["Processes"].hide()
+        self.profile.currentTextChanged.connect(self.chooseProfile)
+        self.setSettings(settings)
+        self.cpuNotice.hide()
+        if getattr(host, "worker", None):
+            self.select("Overview")
+        else:
+            self.select("CPU")
 
-    def build_charts(self):
-        overview = self.pages['Overview']
+    def buildCharts(self):
+        overview = self.pages["Overview"]
         grid = QGridLayout()
         grid.setHorizontalSpacing(26)
         grid.setVerticalSpacing(20)
         overview.addLayout(grid, 1)
         self.charts = []
-        for i, (name, color, high) in enumerate((
-                ('Phone CPU', '#e45017', 100), ('Display', '#267d71', 60),
-                ('Engine CPU', '#6358a6', 100), ('Engine RAM', '#3479ac', 100))):
+        for index, (name, color, high) in enumerate(
+            (
+                ("Phone CPU", "#e45017", 100),
+                ("Display", "#267d71", 60),
+                ("Engine CPU", "#6358a6", 100),
+                ("Engine RAM", "#3479ac", 100),
+            )
+        ):
             chart = Trend(name, color, high)
-            grid.addWidget(chart, i//2, i%2)
+            grid.addWidget(chart, index // 2, index % 2)
             self.charts.append(chart)
-        overview.addWidget(label('LAST 60 SECONDS', 'kicker'))
-        overview.addWidget(panel('rule'))
-        self.resident = metric(overview, 'Phone process memory')
-        self.engine_ram = metric(overview, 'Engine memory in use')
+        overview.addWidget(label("LAST 60 SECONDS", "kicker"))
+        overview.addWidget(panel("rule"))
+        self.resident = metric(overview, "Phone process memory")
+        self.engineRam = metric(overview, "Engine memory in use")
         agent = bool(self.phone.engine and not self.phone.legacy)
-        self.phone_used = metric(self.pages['RAM'], 'Symbian RAM used / total', agent)
-        self.phone_free = metric(self.pages['RAM'], 'Symbian RAM free', agent)
-        disk = self.pages['Storage']
+        self.phoneUsed = metric(self.pages["RAM"], "Symbian RAM used / total", agent)
+        self.phoneFree = metric(self.pages["RAM"], "Symbian RAM free", agent)
+        disk = self.pages["Storage"]
         throughput = QHBoxLayout()
         disk.addLayout(throughput)
-        self.disk_read = metric(throughput, 'Read')
+        self.diskRead = metric(throughput, "Read")
         throughput.addSpacing(20)
-        self.disk_write = metric(throughput, 'Write')
+        self.diskWrite = metric(throughput, "Write")
         self.space = {}
-        for letter in ('C', 'E'):
-            self.space[letter] = metric(disk, letter + ' free / total', agent)
-        net = self.pages['Network']
-        self.link = metric(net, 'Virtual SIM')
-        self.connections = metric(net, 'TCP connections')
-        net.addWidget(panel('rule'))
-        self.rx = Trend('Download', '#267d71')
-        self.tx = Trend('Upload', '#e45017')
-        net.addWidget(self.rx, 1)
-        net.addWidget(self.tx, 1)
-        self.downloaded = metric(net, 'Received')
-        self.uploaded = metric(net, 'Sent')
-        diagnostics = self.pages['Diagnostics']
+        for letter in ("C", "E"):
+            self.space[letter] = metric(disk, letter + " free / total", agent)
+        net = self.pages["Network"]
+        self.link = metric(net, "Virtual SIM")
+        self.connections = metric(net, "TCP connections")
+        net.addWidget(panel("rule"))
+        self.receiveChart = Trend("Download", "#267d71")
+        self.sendChart = Trend("Upload", "#e45017")
+        net.addWidget(self.receiveChart, 1)
+        net.addWidget(self.sendChart, 1)
+        self.downloaded = metric(net, "Received")
+        self.uploaded = metric(net, "Sent")
+        diagnostics = self.pages["Diagnostics"]
         self.log = QPlainTextEdit()
-        self.log.setObjectName('files')
+        self.log.setObjectName("files")
         self.log.setReadOnly(True)
         diagnostics.addWidget(self.log, 1)
-        if hasattr(self.host, 'activity'):
+        if hasattr(self.host, "activity"):
             self.log.setDocument(self.host.activity.log.document())
-            diagnostics.addWidget(button('Open activity log', self.host.show_activity), 0, Qt.AlignRight)
+            diagnostics.addWidget(
+                button("Open activity log", self.host.showActivity), 0, Qt.AlignRight
+            )
 
-    def build_settings(self):
-        cpu = self.pages['CPU']
-        self.cpu_chart = Trend('Phone CPU', '#e45017', 100)
-        self.cpu_chart.setToolTip('CPU time used by this phone process. One full core is 100%.')
-        self.charts[0].setToolTip(self.cpu_chart.toolTip())
-        cpu.addWidget(self.cpu_chart, 1)
-        self.effective = metric(cpu, 'Active limit / priority')
-        cpu.addWidget(panel('rule'))
-        self.cpu = limit(cpu, 'CPU limit · one core', 10, 100, '%', 'Unlimited')
-        self.priority = choice(cpu, 'Priority', [('Low', 'low'), ('Normal', 'normal'), ('High', 'high')])
-        self.cpu_notice = label('', 'saved')
-        self.cpu_notice.setWordWrap(True)
-        cpu.addWidget(self.cpu_notice)
-        graphics = self.pages['Graphics']
-        self.frame_chart = Trend('Display', '#267d71', 60)
-        graphics.addWidget(self.frame_chart, 1)
-        self.fps = limit(graphics, 'Display limit', 10, 60, ' FPS')
-        self.renderer = choice(graphics, 'Renderer', [('Auto', 'auto'), ('Host', 'host'), ('Software', 'soft')])
-        self.renderer.setToolTip('Takes effect on the next phone start.')
-        if self.phone.board_code != 'RM-320':
+    def buildSettings(self):
+        cpu = self.pages["CPU"]
+        self.cpuChart = Trend("Phone CPU", "#e45017", 100)
+        self.cpuChart.setToolTip("CPU time used by this phone process. One full core is 100%.")
+        self.charts[0].setToolTip(self.cpuChart.toolTip())
+        cpu.addWidget(self.cpuChart, 1)
+        self.effective = metric(cpu, "Active limit / priority")
+        cpu.addWidget(panel("rule"))
+        self.cpu = limit(cpu, "CPU limit · one core", 10, 100, "%", "Unlimited")
+        self.priority = choice(
+            cpu, "Priority", [("Low", "low"), ("Normal", "normal"), ("High", "high")]
+        )
+        self.cpuNotice = label("", "saved")
+        self.cpuNotice.setWordWrap(True)
+        cpu.addWidget(self.cpuNotice)
+        graphics = self.pages["Graphics"]
+        self.frameChart = Trend("Display", "#267d71", 60)
+        graphics.addWidget(self.frameChart, 1)
+        self.fps = limit(graphics, "Display limit", 10, 60, " FPS")
+        self.renderer = choice(
+            graphics, "Renderer", [("Auto", "auto"), ("Host", "host"), ("Software", "soft")]
+        )
+        self.renderer.setToolTip("Takes effect on the next phone start.")
+        if self.phone.boardCode != "RM-320":
             self.renderer.clear()
-            self.renderer.addItem('Host' if self.phone.board_code == 'RM-807' else 'Software', 'auto')
+            if self.phone.boardCode == "RM-807":
+                self.renderer.addItem("Host", "auto")
+            else:
+                self.renderer.addItem("Software", "auto")
             self.renderer.setEnabled(False)
-        self.controls = {'cpu': self.cpu, 'priority': self.priority, 'fps': self.fps, 'graphics': self.renderer}
-        if self.phone.board_code == 'RM-807':
-            self.controls['msaa'] = choice(graphics, 'OpenVG anti-aliasing', [('Off', 0), ('2x', 2), ('4x', 4)])
-            self.controls['filter'] = choice(graphics, 'OpenVG filter',
-                                               [('Auto', 'auto'), ('Nearest', 'nearest'), ('Linear', 'linear')])
-        audio = self.pages['Audio']
-        self.playback = metric(audio, 'Audio output')
-        self.queue = Trend('Queued audio', '#6358a6', 100)
+        self.controls = {
+            "cpu": self.cpu,
+            "priority": self.priority,
+            "fps": self.fps,
+            "graphics": self.renderer,
+        }
+        if self.phone.boardCode == "RM-807":
+            self.controls["msaa"] = choice(
+                graphics, "OpenVG anti-aliasing", [("Off", 0), ("2x", 2), ("4x", 4)]
+            )
+            self.controls["filter"] = choice(
+                graphics,
+                "OpenVG filter",
+                [("Auto", "auto"), ("Nearest", "nearest"), ("Linear", "linear")],
+            )
+        audio = self.pages["Audio"]
+        self.playback = metric(audio, "Audio output")
+        self.queue = Trend("Queued audio", "#6358a6", 100)
         audio.addWidget(self.queue, 1)
-        audio.addWidget(panel('rule'))
+        audio.addWidget(panel("rule"))
         line = QHBoxLayout()
         audio.addLayout(line)
         self.volume = QSlider(Qt.Horizontal)
         self.volume.setRange(0, 100)
-        self.volume.setAccessibleName('Volume')
-        self.volume_text = label('', 'metricValue')
-        self.volume_text.setMinimumWidth(45)
-        self.volume_text.setAlignment(Qt.AlignRight)
-        line.addWidget(label('Volume'))
+        self.volume.setAccessibleName("Volume")
+        self.volumeText = label("", "metricValue")
+        self.volumeText.setMinimumWidth(45)
+        self.volumeText.setAlignment(Qt.AlignRight)
+        line.addWidget(label("Volume"))
         line.addWidget(self.volume, 1)
-        line.addWidget(self.volume_text)
-        self.volume.valueChanged.connect(lambda value: self.volume_text.setText(f'{value}%'))
-        self.controls['buffer_ms'] = choice(audio, 'Output buffer', [(f'{n} ms', n) for n in resources.BUFFERS])
+        line.addWidget(self.volumeText)
+
+        def updateVolumeLabel(value):
+            return self.volumeText.setText(f"{value}%")
+
+        self.volume.valueChanged.connect(updateVolumeLabel)
+        self.controls["buffer_ms"] = choice(
+            audio, "Output buffer", [(f"{duration} ms", duration) for duration in resources.BUFFERS]
+        )
         for control in self.controls.values():
-            signal = control.valueChanged if isinstance(control, QSpinBox) else control.currentIndexChanged
+            if isinstance(control, QSpinBox):
+                signal = control.valueChanged
+            else:
+                signal = control.currentIndexChanged
             signal.connect(self.customize)
 
     def customize(self):
-        self.profile.setCurrentText('Custom')
+        self.profile.setCurrentText("Custom")
 
-    def build_sensors(self):
-        page = self.pages['Sensors']
-        self.last_preview = None
-        self.preview_timer = QTimer(self)
-        self.preview_timer.setSingleShot(True)
-        self.preview_timer.setInterval(100)
-        self.preview_timer.timeout.connect(self.preview_gravity)
-        self.accelerometer = choice(page, 'Accelerometer', [
-            ('Follow phone', 'auto'), ('Manual', 'manual'), ('Off', 'off')])
+    def buildSensors(self):
+        page = self.pages["Sensors"]
+        self.lastPreview = None
+        self.previewTimer = QTimer(self)
+        self.previewTimer.setSingleShot(True)
+        self.previewTimer.setInterval(100)
+        self.previewTimer.timeout.connect(self.previewGravity)
+        self.accelerometer = choice(
+            page, "Accelerometer", [("Follow phone", "auto"), ("Manual", "manual"), ("Off", "off")]
+        )
         self.manual = QWidget()
         page.addWidget(self.manual)
         page.addStretch()
         layout = QVBoxLayout(self.manual)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(18)
-        layout.addWidget(panel('rule'))
+        layout.addWidget(panel("rule"))
         line = QHBoxLayout()
         layout.addLayout(line)
         self.dial = AngleDial()
@@ -457,119 +564,135 @@ class ResourcePanel(QWidget):
         line.addSpacing(26)
         fields = QVBoxLayout()
         line.addLayout(fields, 1)
-        self.angle, angle_box = stepper('Rotation', 0, 359, '°', 122)
+        self.angle, angleBox = stepper("Rotation", 0, 359, "°", 122)
         self.angle.setWrapping(True)
-        row(fields, 'Rotation', angle_box)
-        self.tilt, tilt_box = stepper('Tilt', -90, 90, '°', 122)
-        row(fields, 'Tilt', tilt_box)
-        self.tilt_slider = QSlider(Qt.Horizontal)
-        self.tilt_slider.setRange(-90, 90)
-        self.tilt_slider.setAccessibleName('Phone tilt')
-        fields.addWidget(self.tilt_slider)
+        row(fields, "Rotation", angleBox)
+        self.tilt, tiltBox = stepper("Tilt", -90, 90, "°", 122)
+        row(fields, "Tilt", tiltBox)
+        self.tiltSlider = QSlider(Qt.Horizontal)
+        self.tiltSlider.setRange(-90, 90)
+        self.tiltSlider.setAccessibleName("Phone tilt")
+        fields.addWidget(self.tiltSlider)
         labels = QHBoxLayout()
-        labels.addWidget(label('Face down'))
+        labels.addWidget(label("Face down"))
         labels.addStretch()
-        labels.addWidget(label('Face up'))
+        labels.addWidget(label("Face up"))
         fields.addLayout(labels)
-        layout.addWidget(panel('rule'))
-        self.gravity = metric(layout, 'Gravity')
-        for field, slider in ((self.angle, self.dial), (self.tilt, self.tilt_slider)):
+        layout.addWidget(panel("rule"))
+        self.gravity = metric(layout, "Gravity")
+        for field, slider in ((self.angle, self.dial), (self.tilt, self.tiltSlider)):
             slider.valueChanged.connect(field.setValue)
             field.valueChanged.connect(slider.setValue)
-            field.valueChanged.connect(self.update_gravity)
-            field.valueChanged.connect(self.queue_preview)
-        self.update_gravity()
+            field.valueChanged.connect(self.updateGravity)
+            field.valueChanged.connect(self.queuePreview)
+        self.updateGravity()
         self.manual.hide()
-        self.accelerometer.currentIndexChanged.connect(
-            lambda: self.manual.setVisible(self.accelerometer.currentData() == 'manual'))
-        self.accelerometer.currentIndexChanged.connect(self.queue_preview)
 
-    def sensor_values(self):
-        return dict(accelerometer=self.accelerometer.currentData(),
-                    angle=self.angle.value(), tilt=self.tilt.value())
+        def updateManualControls():
+            return self.manual.setVisible(self.accelerometer.currentData() == "manual")
 
-    def queue_preview(self):
-        if self.worker and not self.worker.stopping and not self.preview_timer.isActive():
+        self.accelerometer.currentIndexChanged.connect(updateManualControls)
+        self.accelerometer.currentIndexChanged.connect(self.queuePreview)
+
+    def sensorValues(self):
+        return dict(
+            accelerometer=self.accelerometer.currentData(),
+            angle=self.angle.value(),
+            tilt=self.tilt.value(),
+        )
+
+    def queuePreview(self):
+        if self.worker and not self.worker.stopping and not self.previewTimer.isActive():
             # Sample continuous drags without waiting for the user to let go.
-            self.preview_timer.start()
-            if self.message.text() == 'Settings saved':
+            self.previewTimer.start()
+            if self.message.text() == "Settings saved":
                 self.message.clear()
 
-    def preview_gravity(self):
+    def previewGravity(self):
         if not self.worker or self.worker.stopping:
             return
-        values = self.sensor_values()
+        values = self.sensorValues()
         committed = {key: self.worker.controls[key] for key in resources.SENSOR_DEFAULTS}
-        if values != (self.last_preview or committed):
-            self.worker.send('gravity-preview', values)
-            self.last_preview = values if values != committed else None
+        if values != (self.lastPreview or committed):
+            self.worker.send("gravity-preview", values)
+            if values != committed:
+                self.lastPreview = values
+            else:
+                self.lastPreview = None
 
-    def end_preview(self, applying=None):
-        if 'Sensors' not in self.pages:
+    def endPreview(self, applying=None):
+        if "Sensors" not in self.pages:
             return
-        self.preview_timer.stop()
+        self.previewTimer.stop()
         # Recheck the LCD on explicit Apply even if only Symbian's own
         # Rotate screen setting has changed since the previous apply.
-        reapply = applying is not None and self.tabs['Sensors'].isChecked()
-        if (self.last_preview or reapply) and self.worker and not self.worker.stopping:
+        reapply = applying is not None and self.tabs["Sensors"].isChecked()
+        if (self.lastPreview or reapply) and self.worker and not self.worker.stopping:
             saved = {key: self.worker.controls[key] for key in resources.SENSOR_DEFAULTS}
             # Apply sends a new configuration unless the controls are back at
             # their saved values. In that case explicitly undo the last preview.
-            if applying is None or resources.runtime(applying) == resources.runtime(self.worker.controls):
-                self.worker.send('gravity-preview', saved)
-        self.last_preview = None
+            if applying is None or resources.runtime(applying) == resources.runtime(
+                self.worker.controls
+            ):
+                self.worker.send("gravity-preview", saved)
+        self.lastPreview = None
 
-    def update_gravity(self):
+    def updateGravity(self):
         values = studio_gravity.vector(self.angle.value(), self.tilt.value())
-        self.gravity.setText('      '.join(f'{axis}  {value/1000:.3f} g' for axis, value in zip('XYZ', values)))
+        self.gravity.setText(
+            "      ".join(f"{axis}  {value / 1000:.3f} g" for axis, value in zip("XYZ", values))
+        )
 
-    def choose_profile(self, name):
-        if name != 'Custom':
-            self.apply_values(resources.preset(self.phone, name))
+    def chooseProfile(self, name):
+        if name != "Custom":
+            self.applyValues(resources.preset(self.phone, name))
 
-    def apply_values(self, data):
+    def applyValues(self, data):
         for key, control in self.controls.items():
             with QSignalBlocker(control):
                 if isinstance(control, QSpinBox):
                     control.setValue(data[key] or control.minimum())
-                    control.reset_button.setVisible(bool(data[key]))
+                    control.resetButton.setVisible(bool(data[key]))
                 else:
                     control.setCurrentIndex(control.findData(data[key]))
 
-    def set_settings(self, data):
-        self.profile.setCurrentText(data['profile'])
-        self.apply_values(data)
-        self.volume.setValue(data['volume'])
-        self.volume_text.setText(f"{data['volume']}%")
-        if 'Sensors' in self.pages:
-            self.accelerometer.setCurrentIndex(self.accelerometer.findData(data['accelerometer']))
-            self.angle.setValue(data['angle'])
-            self.tilt.setValue(data['tilt'])
+    def setSettings(self, data):
+        self.profile.setCurrentText(data["profile"])
+        self.applyValues(data)
+        self.volume.setValue(data["volume"])
+        self.volumeText.setText(f"{data['volume']}%")
+        if "Sensors" in self.pages:
+            self.accelerometer.setCurrentIndex(self.accelerometer.findData(data["accelerometer"]))
+            self.angle.setValue(data["angle"])
+            self.tilt.setValue(data["tilt"])
 
     def settings(self):
         data = dict(volume=self.volume.value())
-        if 'Sensors' in self.pages:
+        if "Sensors" in self.pages:
             self.angle.interpretText()
             self.tilt.interpretText()
-            data.update(self.sensor_values())
+            data.update(self.sensorValues())
         for key, control in self.controls.items():
             if isinstance(control, QSpinBox):
                 control.interpretText()
-                data[key] = 0 if control.value() == control.minimum() else control.value()
+                if control.value() == control.minimum():
+                    data[key] = 0
+                else:
+                    data[key] = control.value()
             else:
                 data[key] = control.currentData()
-        data['profile'] = self.profile.currentText()
+        data["profile"] = self.profile.currentText()
         return resources.normalize(self.phone, data)
 
-    def build_processes(self):
-        layout = self.pages['Processes']
+    def buildProcesses(self):
+        layout = self.pages["Processes"]
         self.search = QLineEdit()
-        self.search.setPlaceholderText('Find a process or PID')
-        self.search.textChanged.connect(self.filter_processes)
+        self.search.setPlaceholderText("Find a process or PID")
+        self.search.textChanged.connect(self.filterProcesses)
         layout.addWidget(self.search)
         self.table = QTreeWidget()
-        self.table.setObjectName('processTable')
-        self.table.setHeaderLabels(['Process', 'PID', 'CPU', 'RAM', 'Priority'])
+        self.table.setObjectName("processTable")
+        self.table.setHeaderLabels(["Process", "PID", "CPU", "RAM", "Priority"])
         self.table.setColumnHidden(2, True)
         self.table.setColumnHidden(3, True)
         self.table.setRootIsDecorated(False)
@@ -580,15 +703,15 @@ class ResourcePanel(QWidget):
         head = self.table.header()
         head.setStretchLastSection(False)
         head.setSectionResizeMode(0, QHeaderView.Stretch)
-        for i in range(1, 5):
-            head.setSectionResizeMode(i, QHeaderView.ResizeToContents)
-        self.table.itemSelectionChanged.connect(self.update_end)
+        for index in range(1, 5):
+            head.setSectionResizeMode(index, QHeaderView.ResizeToContents)
+        self.table.itemSelectionChanged.connect(self.updateEnd)
         layout.addWidget(self.table, 1)
         bottom = QHBoxLayout()
         layout.addLayout(bottom)
-        self.count = label('Phone stopped')
+        self.count = label("Phone stopped")
         bottom.addWidget(self.count, 1)
-        self.end = button('End app', self.end_app)
+        self.end = button("End app", self.endApp)
         self.end.setAutoDefault(False)
         self.end.setEnabled(False)
         bottom.addWidget(self.end)
@@ -598,28 +721,31 @@ class ResourcePanel(QWidget):
         if selected and not selected[0].isHidden():
             return selected[0].data(0, Qt.UserRole)
 
-    def update_end(self):
+    def updateEnd(self):
         item = self.selection()
         self.end.setEnabled(bool(item and item[2] and self.worker))
 
-    def filter_processes(self):
+    def filterProcesses(self):
         query = self.search.text().strip().casefold()
         count = 0
-        for i in range(self.table.topLevelItemCount()):
-            item = self.table.topLevelItem(i)
+        for index in range(self.table.topLevelItemCount()):
+            item = self.table.topLevelItem(index)
             visible = query in item.text(0).casefold() or query in item.text(1)
             item.setHidden(not visible)
-            count += int(visible)
+            count = count + int(visible)
         if not self.worker:
-            text = 'Phone stopped'
+            text = "Phone stopped"
         elif self.phone.legacy:
-            text = 'No process agent'
+            text = "No process agent"
         elif not self.table.topLevelItemCount():
-            text = 'Waiting for Symbian'
+            text = "Waiting for Symbian"
         else:
-            text = f'{count} processes' if count != 1 else '1 process'
+            if count != 1:
+                text = f"{count} processes"
+            else:
+                text = "1 process"
         self.count.setText(text)
-        self.update_end()
+        self.updateEnd()
 
     def populate(self, processes):
         selected = self.selection()
@@ -628,53 +754,82 @@ class ResourcePanel(QWidget):
         with QSignalBlocker(self.table):
             self.table.setSortingEnabled(False)
             self.table.clear()
-            has_ram = has_cpu = False
+            hasRam = hasCpu = False
             for proc in processes[:1024]:
                 if not isinstance(proc, dict):
                     continue
-                pid, name = proc.get('pid'), proc.get('name')
+                pid, name = proc.get("pid"), proc.get("name")
                 if type(pid) is not int or pid < 0 or not isinstance(name, str):
                     continue
-                key = (pid, name, pid > 1 and proc.get('can_end') is True)
-                pct = proc.get('cpu_pct')
-                has_ram |= number(proc.get('ram_kb'))
-                has_cpu |= number(pct)
-                item = ProcessItem(self.table, [name, str(pid),
-                    f'{pct:.1f}%' if number(pct) else MISSING, size(proc.get('ram_kb'), 'KB'),
-                    str(proc['priority']) if type(proc.get('priority')) is int else MISSING])
+                key = (pid, name, pid > 1 and proc.get("can_end") is True)
+                percentage = proc.get("cpu_pct")
+                hasRam = hasRam | number(proc.get("ram_kb"))
+                hasCpu = hasCpu | number(percentage)
+                if number(percentage):
+                    cpuLabel = f"{percentage:.1f}%"
+                else:
+                    cpuLabel = MISSING
+                if type(proc.get("priority")) is int:
+                    priorityLabel = str(proc["priority"])
+                else:
+                    priorityLabel = MISSING
+                item = ProcessItem(
+                    self.table,
+                    [
+                        name,
+                        str(pid),
+                        cpuLabel,
+                        size(proc.get("ram_kb"), "KB"),
+                        priorityLabel,
+                    ],
+                )
                 item.setData(0, Qt.UserRole, key)
-                for column, value in enumerate((pid, pct, proc.get('ram_kb'), proc.get('priority')), 1):
-                    item.setData(column, Qt.UserRole, value if number(value) else -1)
+                for column, value in enumerate(
+                    (pid, percentage, proc.get("ram_kb"), proc.get("priority")), 1
+                ):
+                    if number(value):
+                        item.setData(column, Qt.UserRole, value)
+                    else:
+                        item.setData(column, Qt.UserRole, (-1))
                 item.setToolTip(0, name)
                 if selected == key:
                     self.table.setCurrentItem(item)
-            self.table.setColumnHidden(2, not has_cpu)
-            self.table.setColumnHidden(3, not has_ram)
+            self.table.setColumnHidden(2, not hasCpu)
+            self.table.setColumnHidden(3, not hasRam)
             self.table.setSortingEnabled(True)
-        self.filter_processes()
+        self.filterProcesses()
         scroll.setValue(position)
 
-    def end_app(self):
+    def endApp(self):
         worker, selected = self.worker, self.selection()
         if not worker or not selected or not selected[2]:
             return
-        box = QMessageBox(QMessageBox.Question, 'End app', f'End {selected[1]}?',
-                          QMessageBox.Yes | QMessageBox.No, self)
+        box = QMessageBox(
+            QMessageBox.Question,
+            "End app",
+            f"End {selected[1]}?",
+            QMessageBox.Yes | QMessageBox.No,
+            self,
+        )
         box.setTextFormat(Qt.PlainText)
         box.setDefaultButton(QMessageBox.No)
-        if (box.exec() == QMessageBox.Yes and worker is self.worker
-                and self.selection() == selected and not worker.stopping):
+        if (
+            box.exec() == QMessageBox.Yes
+            and worker is self.worker
+            and self.selection() == selected
+            and not worker.stopping
+        ):
             self.end.setEnabled(False)
-            worker.send('resources-kill', selected[0])
+            worker.send("resources-kill", selected[0])
 
     def select(self, title):
         self.tabs[title].setChecked(True)
         self.stack.setCurrentIndex(list(self.pages).index(title))
-        details = title in ('Storage', 'Processes') and not self.phone.legacy
+        details = title in ("Storage", "Processes") and not self.phone.legacy
         if details != self.details:
             self.details = details
             if self.worker:
-                self.worker.send('resources-processes', details)
+                self.worker.send("resources-processes", details)
             self.populate([])
             for value in self.space.values():
                 value.setText(MISSING)
@@ -682,33 +837,43 @@ class ResourcePanel(QWidget):
     def bind(self, worker):
         if self.worker is worker:
             return
-        self.end_preview()
+        self.endPreview()
         old, self.worker = self.worker, worker
         self.timer.stop()
         if old is not None:
-            old.resource_sample.disconnect(self.receive)
-            old.resource_message.disconnect(self.feedback)
+            old.resourceSample.disconnect(self.receive)
+            old.resourceMessage.disconnect(self.feedback)
             if not old.stopping:
-                old.send('resources-watch', False)
+                old.send("resources-watch", False)
                 if self.details:
-                    old.send('resources-processes', False)
+                    old.send("resources-processes", False)
         self.latest.clear()
-        self.last_sample = 0
+        self.lastSample = 0
         self.populate([])
         self.message.clear()
-        self.status.setText('Running' if worker else 'Stopped')
-        self.status.setProperty('active', bool(worker))
+        if worker:
+            self.status.setText("Running")
+        else:
+            self.status.setText("Stopped")
+        self.status.setProperty("active", bool(worker))
         self.status.style().unpolish(self.status)
         self.status.style().polish(self.status)
-        for chart in (*self.charts, self.cpu_chart, self.frame_chart, self.rx, self.tx, self.queue):
+        for chart in (
+            *self.charts,
+            self.cpuChart,
+            self.frameChart,
+            self.receiveChart,
+            self.sendChart,
+            self.queue,
+        ):
             chart.samples.clear()
         self.tick()
         if worker:
-            worker.resource_sample.connect(self.receive)
-            worker.resource_message.connect(self.feedback)
-            worker.send('resources-watch', True)
+            worker.resourceSample.connect(self.receive)
+            worker.resourceMessage.connect(self.feedback)
+            worker.send("resources-watch", True)
             if self.details:
-                worker.send('resources-processes', True)
+                worker.send("resources-processes", True)
             self.timer.start()
 
     def feedback(self, message):
@@ -718,68 +883,119 @@ class ResourcePanel(QWidget):
     def receive(self, sample):
         if not self.worker or self.sender() not in (None, self.worker):
             return
-        self.last_sample = monotonic()
+        self.lastSample = monotonic()
         self.latest = sample
-        if self.details and isinstance(sample.get('processes'), list):
-            self.populate(sample['processes'])
+        if self.details and isinstance(sample.get("processes"), list):
+            self.populate(sample["processes"])
             for letter, field in self.space.items():
                 key = letter.lower()
-                field.setText(self.pair(sample.get(key+'_free_mb'), sample.get(key+'_total_mb')))
-        self.render_metrics(sample)
+                field.setText(
+                    self.pair(sample.get(key + "_free_mb"), sample.get(key + "_total_mb"))
+                )
+        self.renderMetrics(sample)
 
     @staticmethod
     def pair(amount, total):
         if number(amount) and number(total) and amount <= total:
-            return size(amount)+' / '+size(total)
+            return size(amount) + " / " + size(total)
         return MISSING
 
-    def render_metrics(self, sample):
-        self.resident.setText(size(sample.get('rss_mb')))
-        self.engine_ram.setText(self.pair(sample.get('engine_used_mb'), sample.get('engine_total_mb')))
-        free, total = sample.get('phone_free_mb'), sample.get('phone_total_mb')
-        self.phone_used.setText(self.pair(total-free, total) if number(total) and number(free) else MISSING)
-        self.phone_free.setText(size(free))
-        self.disk_read.setText(rate(sample.get('read_bps')))
-        self.disk_write.setText(rate(sample.get('write_bps')))
-        self.cpu_notice.setText(str(sample.get('control_status', '')))
-        self.cpu_notice.setVisible(bool(self.cpu_notice.text()))
-        cap, priority = sample.get('cpu_limit'), sample.get('priority')
-        if number(cap) and priority in ('low', 'normal', 'high'):
-            self.effective.setText((f'{cap}%' if cap else 'Unlimited') + ' / ' + priority.title())
+    def renderMetrics(self, sample):
+        self.resident.setText(size(sample.get("rss_mb")))
+        self.engineRam.setText(
+            self.pair(sample.get("engine_used_mb"), sample.get("engine_total_mb"))
+        )
+        free, total = sample.get("phone_free_mb"), sample.get("phone_total_mb")
+        if number(total) and number(free):
+            self.phoneUsed.setText(self.pair(total - free, total))
+        else:
+            self.phoneUsed.setText(MISSING)
+        self.phoneFree.setText(size(free))
+        self.diskRead.setText(rate(sample.get("read_bps")))
+        self.diskWrite.setText(rate(sample.get("write_bps")))
+        self.cpuNotice.setText(str(sample.get("control_status", "")))
+        self.cpuNotice.setVisible(bool(self.cpuNotice.text()))
+        cap, priority = sample.get("cpu_limit"), sample.get("priority")
+        if number(cap) and priority in ("low", "normal", "high"):
+            if cap:
+                limitLabel = f"{cap}%"
+            else:
+                limitLabel = "Unlimited"
+            self.effective.setText(limitLabel + " / " + priority.title())
         else:
             self.effective.setText(MISSING)
 
     def tick(self):
         worker = self.worker
-        if monotonic() - self.last_sample > 5:
+        if monotonic() - self.lastSample > 5:
             if self.latest:
                 self.latest = {}
                 self.populate([])
             for field in self.space.values():
                 field.setText(MISSING)
-            self.render_metrics({})
+            self.renderMetrics({})
         sample = self.latest
-        fps = getattr(getattr(self.host, 'face', None), 'fps_value', None) if worker else None
-        used, total = sample.get('engine_used_mb'), sample.get('engine_total_mb')
-        percent = used*100/total if number(used) and number(total) and total else None
-        values = (sample.get('cpu_pct'), fps, sample.get('engine_cpu_pct'), percent)
-        for i, chart in enumerate(self.charts):
-            value = values[i]
-            text = f'{value:.0f}' + (' FPS' if i == 1 else '%') if number(value) else MISSING
+        if worker:
+            fps = getattr(getattr(self.host, "face", None), "fpsValue", None)
+        else:
+            fps = None
+        used, total = sample.get("engine_used_mb"), sample.get("engine_total_mb")
+        if number(used) and number(total) and total:
+            percent = used * 100 / total
+        else:
+            percent = None
+        values = (sample.get("cpu_pct"), fps, sample.get("engine_cpu_pct"), percent)
+        for index, chart in enumerate(self.charts):
+            value = values[index]
+            if number(value):
+                if index == 1:
+                    text = f"{value:.0f}" + " FPS"
+                else:
+                    text = f"{value:.0f}" + "%"
+            else:
+                text = MISSING
             chart.push(value, text)
-            if i < 2:
-                (self.cpu_chart, self.frame_chart)[i].push(value, text)
-        gateway = worker.gateway if worker else None
-        network = gateway.stats() if gateway else {}
-        link = 'Connected' if network.get('connected') else 'Disconnected' if worker and worker.online else 'Off'
-        self.link.setText(link if worker else MISSING)
-        self.connections.setText(str(network.get('connections', MISSING)))
-        for chart, key in ((self.rx, 'rx_bps'), (self.tx, 'tx_bps')):
+            if index < 2:
+                (self.cpuChart, self.frameChart)[index].push(value, text)
+        if worker:
+            gateway = worker.gateway
+        else:
+            gateway = None
+        if gateway:
+            network = gateway.stats()
+        else:
+            network = {}
+        if network.get("connected"):
+            link = "Connected"
+        elif worker and worker.online:
+            link = "Disconnected"
+        else:
+            link = "Off"
+        if worker:
+            self.link.setText(link)
+        else:
+            self.link.setText(MISSING)
+        self.connections.setText(str(network.get("connections", MISSING)))
+        for chart, key in ((self.receiveChart, "rx_bps"), (self.sendChart, "tx_bps")):
             chart.push(network.get(key), rate(network.get(key)))
-        self.downloaded.setText(size(network.get('rx_bytes'), 'B'))
-        self.uploaded.setText(size(network.get('tx_bytes'), 'B'))
-        audio = worker.audio.stats() if worker and worker.audio else {}
-        state = 'Muted' if audio.get('volume') == 0 else 'Active' if audio.get('active') else 'Idle'
-        self.playback.setText(state if worker else MISSING)
-        queued = audio.get('queued_ms')
-        self.queue.push(queued, f'{queued} ms' if number(queued) else MISSING)
+        self.downloaded.setText(size(network.get("rx_bytes"), "B"))
+        self.uploaded.setText(size(network.get("tx_bytes"), "B"))
+        if worker and worker.audio:
+            audio = worker.audio.stats()
+        else:
+            audio = {}
+        if audio.get("volume") == 0:
+            state = "Muted"
+        elif audio.get("active"):
+            state = "Active"
+        else:
+            state = "Idle"
+        if worker:
+            self.playback.setText(state)
+        else:
+            self.playback.setText(MISSING)
+        queued = audio.get("queued_ms")
+        if number(queued):
+            self.queue.push(queued, f"{queued} ms")
+        else:
+            self.queue.push(queued, MISSING)

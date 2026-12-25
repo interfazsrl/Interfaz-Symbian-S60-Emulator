@@ -1,18 +1,19 @@
-from pathlib import Path
 import tempfile
+from pathlib import Path
 from unittest import TestCase
-from unittest.mock import patch, Mock
+from unittest.mock import Mock, patch
 
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QApplication, QDialog
-from app import Studio, apply_style
+
 import machine
-from studio import memory, devices
+from app import Studio, applyStyle
+from studio import devices, memory
 from studio.memory_dialog import MemoryDialog
 from studio.runner import Runner
 
 MODELS = {phone.code: phone for phone in devices.PHONES}
-N95, N70, N73, NGAGE = [MODELS[code] for code in ('RM-320', 'RM-84', 'RM-132', 'NEM-4')]
+N95, N70, N73, NGAGE = [MODELS[code] for code in ("RM-320", "RM-84", "RM-132", "NEM-4")]
 
 
 class MemoryTest(TestCase):
@@ -22,20 +23,20 @@ class MemoryTest(TestCase):
 
     def setUp(self):
         self.temp = Path(self.enterContext(tempfile.TemporaryDirectory()))
-        self.enterContext(patch.object(devices, 'DATA', self.temp))
-        self.enterContext(patch.object(memory, 'engine_limit', return_value=16384))
+        self.enterContext(patch.object(devices, "DATA", self.temp))
+        self.enterContext(patch.object(memory, "engineLimit", return_value=16384))
 
-    def test_default_and_custom_only_apply_on_next_session(self):
+    def testDefaultAndCustomOnlyApplyOnNextSession(self):
         current = Runner(N95)
         dialog = MemoryDialog(None, N95)
-        self.assertIn('168 MB', dialog.board.default.text())
+        self.assertIn("168 MB", dialog.board.default.text())
         self.assertTrue(dialog.engine.default.isChecked())
         self.assertFalse(dialog.board.amount.isEnabled())
         dialog.board.custom.click()
         dialog.board.amount.setValue(256)
         dialog.engine.custom.click()
         dialog.engine.amount.setValue(6144)
-        dialog.save_button.click()
+        dialog.saveButton.click()
         self.assertEqual(dialog.result(), QDialog.Accepted)
         self.assertEqual(current.memory, 0)
         self.assertEqual(Runner(N95).memory, 256)
@@ -52,10 +53,14 @@ class MemoryTest(TestCase):
         reset.board.default.click()
         reset.engine.default.click()
         reset.commit()
-        self.assertEqual(memory.load(), {N73.id: 192})
+        self.assertEqual(memory.load(), {N73.profileId: 192})
 
-    def test_fixed_phones_and_skins(self):
-        for phone in (N70, NGAGE, *(p for p in devices.PHONES if not p.engine)):
+    def testFixedPhonesAndSkins(self):
+        for phone in (
+            N70,
+            NGAGE,
+            *(candidatePhone for candidatePhone in devices.PHONES if not candidatePhone.engine),
+        ):
             dialog = MemoryDialog(None, phone)
             self.assertIsNone(dialog.board)
             with self.assertRaises(ValueError):
@@ -63,22 +68,27 @@ class MemoryTest(TestCase):
             dialog.engine.custom.click()
             dialog.engine.amount.setValue(7168)
             dialog.commit()
-            self.assertEqual(memory.engine_mb(), 7168)
+            self.assertEqual(memory.engineMb(), 7168)
             self.assertEqual(Runner(phone).memory, 0)
 
-    def test_bad_values_and_cancel(self):
-        for value in ('[]', '{', '{"engine": 999999, "srm320": 64}', '{"engine": "7777", "srm320": true}'):
-            (self.temp / 'memory.json').write_text(value)
-            self.assertEqual(memory.phone_mb(N95), 0)
-            self.assertEqual(memory.engine_mb(), 0)
+    def testBadValuesAndCancel(self):
+        for value in (
+            "[]",
+            "{",
+            '{"engine": 999999, "srm320": 64}',
+            '{"engine": "7777", "srm320": true}',
+        ):
+            (self.temp / "memory.json").write_text(value)
+            self.assertEqual(memory.phoneMb(N95), 0)
+            self.assertEqual(memory.engineMb(), 0)
         dialog = MemoryDialog(None, N95)
         dialog.board.custom.click()
         dialog.board.amount.setValue(8000)
         self.assertEqual(dialog.board.value(), 1024)
         dialog.reject()
-        self.assertEqual(memory.phone_mb(N95), 0)
+        self.assertEqual(memory.phoneMb(N95), 0)
 
-    def test_bridge_invocation(self):
+    def testBridgeInvocation(self):
         memory.save(N95, 256, 0)
         ssh = Mock()
         channel = ssh.get_transport.return_value.open_session.return_value
@@ -87,15 +97,18 @@ class MemoryTest(TestCase):
         channel.recv_exit_status.return_value = 0
         runner = Runner(N95)
         runner.upload = Mock()
-        def end(cmd):
-            self.assertTrue(cmd.endswith('run nokia-n95-8gb-rm320 srm320 256 0 0'))
+
+        def end(commandArguments):
+            self.assertTrue(commandArguments.endswith("run nokia-n95-8gb-rm320 srm320 256 0 0"))
             runner.stopping = True
+
         channel.exec_command.side_effect = end
         runner.stream(ssh, None)
         channel.exec_command.assert_called_once()
 
-    def test_operator_sent_as_one_value_only_when_online(self):
+    def testOperatorSentAsOneValueOnlyWhenOnline(self):
         import shlex
+
         for online in (False, True):
             runner = Runner(N95)
             runner.online = online
@@ -106,46 +119,52 @@ class MemoryTest(TestCase):
             channel.recv_ready.return_value = channel.recv_stderr_ready.return_value = False
             channel.exit_status_ready.return_value = True
             channel.recv_exit_status.return_value = 0
+
             def end(command):
                 args = shlex.split(command)
-                self.assertEqual('IFZ_OPERATOR=' + runner.operator in args, online)
-                self.assertEqual('--internet' in args, online)
+                self.assertEqual("IFZ_OPERATOR=" + runner.operator in args, online)
+                self.assertEqual("--internet" in args, online)
                 runner.stopping = True
+
             channel.exec_command.side_effect = end
             runner.stream(ssh, None)
             channel.exec_command.assert_called_once()
 
-    def test_engine_uses_saved_allocation_and_has_default(self):
-        self.enterContext(patch.object(machine.engine_disk, 'prepare_disk'))
-        (self.temp / 'work.qcow2').touch()
-        self.enterContext(patch.object(machine, 'VM', self.temp))
-        sock = self.enterContext(patch.object(machine.socket, 'socket'))
+    def testEngineUsesSavedAllocationAndHasDefault(self):
+        self.enterContext(patch.object(machine.engine_disk, "prepareDisk"))
+        (self.temp / "work.qcow2").touch()
+        self.enterContext(patch.object(machine, "ENGINE_DIRECTORY", self.temp))
+        sock = self.enterContext(patch.object(machine.socket, "socket"))
         sock.return_value.__enter__.return_value.connect_ex.return_value = 1
-        self.enterContext(patch.object(machine.time, 'sleep'))
-        popen = self.enterContext(patch.object(machine.sp, 'Popen'))
+        self.enterContext(patch.object(machine.time, "sleep"))
+        popen = self.enterContext(patch.object(machine.subprocess, "Popen"))
         popen.return_value.poll.return_value = None
         popen.return_value.pid = 1
-        for saved, expected in ((6144, '6144'), (0, '5120')):
+        for saved, expected in ((6144, "6144"), (0, "5120")):
             memory.save(N95, 256, saved)
-            machine.up()
+            machine.startEngine()
             args = popen.call_args.args[0]
-            self.assertEqual(args[args.index('-m') + 1], expected)
-            self.assertEqual(args[args.index('-accel') + 1], 'whpx,kernel-irqchip=on')
-            self.assertIn('whpx,kernel-irqchip=off', args)
+            self.assertEqual(args[args.index("-m") + 1], expected)
+            self.assertEqual(args[args.index("-accel") + 1], "whpx,kernel-irqchip=on")
+            self.assertIn("whpx,kernel-irqchip=off", args)
 
-    def test_button_accessible_at_both_widths(self):
-        apply_style(self.app)
-        w = Studio()
-        self.addCleanup(w.close)
-        w.setAttribute(Qt.WA_DontShowOnScreen)
-        w.show()
+    def testButtonAccessibleAtBothWidths(self):
+        applyStyle(self.app)
+        window = Studio()
+        self.addCleanup(window.close)
+        window.setAttribute(Qt.WA_DontShowOnScreen)
+        window.show()
         for width in (877, 1170, 878):
-            w.resize(width, 630)
+            window.resize(width, 630)
             self.app.processEvents()
-            self.assertTrue(w.menu_button.isVisible())
-            self.assertTrue(w.start.isVisible())
-            self.assertFalse(w.menu_button.geometry().intersects(w.start.geometry()))
-            self.assertTrue({w.ram,w.rom,w.package,w.skin,w.explorer}.issubset(set(w.menu.actions())))
-            self.assertNotIn('Memory card', [action.text() for action in w.menu.actions()])
-            if self.app.platformName() == 'windows':
-                self.assertGreaterEqual(w.detail.width(), w.detail.sizeHint().width())
+            self.assertTrue(window.menuButton.isVisible())
+            self.assertTrue(window.start.isVisible())
+            self.assertFalse(window.menuButton.geometry().intersects(window.start.geometry()))
+            self.assertTrue(
+                {window.ram, window.rom, window.package, window.skin, window.explorer}.issubset(
+                    set(window.menu.actions())
+                )
+            )
+            self.assertNotIn("Memory card", [action.text() for action in window.menu.actions()])
+            if self.app.platformName() == "windows":
+                self.assertGreaterEqual(window.detail.width(), window.detail.sizeHint().width())

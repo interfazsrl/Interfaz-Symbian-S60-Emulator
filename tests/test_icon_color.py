@@ -1,15 +1,15 @@
 """Regression test for the GLES state sequence used by animated menu icons."""
-from pathlib import Path
+
 import os
 import shutil
 import subprocess
 import tempfile
 import unittest
+from pathlib import Path
 
 from guest import build_icons, icon_color, icon_pixmap, icon_raster
 
-
-SYGL = Path(__file__).resolve().parents[1] / 'vendor/qembian/src/sygl'
+SYGL = Path(__file__).resolve().parents[1] / "vendor/qembian/src/sygl"
 
 
 # Exercise the real SyGL state, transform and raster code on a tiny surface.
@@ -267,60 +267,95 @@ int main(int argc, char** argv) {
 
 
 def _compile(folder):
-    if os.name == 'nt':
-        root = Path(os.environ['ProgramFiles(x86)'])
-        compilers = sorted((root / 'Microsoft Visual Studio').glob('*/BuildTools/VC/Tools/MSVC/*/bin/Hostx64/x64/cl.exe'))
-        kits = root / 'Windows Kits/10'
-        if not compilers or not (kits / 'Include').exists():
-            raise unittest.SkipTest('Native C compiler not installed.')
+    if os.name == "nt":
+        root = Path(os.environ["ProgramFiles(x86)"])
+        compilers = sorted(
+            (root / "Microsoft Visual Studio").glob(
+                "*/BuildTools/VC/Tools/MSVC/*/bin/Hostx64/x64/cl.exe"
+            )
+        )
+        kits = root / "Windows Kits/10"
+        if not compilers or not (kits / "Include").exists():
+            raise unittest.SkipTest("Native C compiler not installed.")
         compiler = compilers[-1]
         tools = compiler.parents[3]
-        sdk = sorted((kits / 'Include').iterdir())[-1]
-        libs = kits / 'Lib' / sdk.name
-        command = [compiler, '/nologo', '/std:c11', '/O2', '/DSYGL_HOST', '/w',
-                   '/I' + str(tools / 'include'), '/I' + str(sdk / 'ucrt'),
-                   'sample.c', 'raster.c', 'light.c', '/Fesample.exe', '/link',
-                   '/LIBPATH:' + str(tools / 'lib/x64'), '/LIBPATH:' + str(libs / 'ucrt/x64'),
-                   '/LIBPATH:' + str(libs / 'um/x64')]
-    elif shutil.which('cc'):
-        command = ['cc', '-std=c11', '-O2', '-DSYGL_HOST', 'sample.c', 'raster.c', 'light.c', '-lm', '-o', 'sample.exe']
+        sdk = sorted((kits / "Include").iterdir())[-1]
+        libs = kits / "Lib" / sdk.name
+        command = [
+            compiler,
+            "/nologo",
+            "/std:c11",
+            "/O2",
+            "/DSYGL_HOST",
+            "/w",
+            "/I" + str(tools / "include"),
+            "/I" + str(sdk / "ucrt"),
+            "sample.c",
+            "raster.c",
+            "light.c",
+            "/Fesample.exe",
+            "/link",
+            "/LIBPATH:" + str(tools / "lib/x64"),
+            "/LIBPATH:" + str(libs / "ucrt/x64"),
+            "/LIBPATH:" + str(libs / "um/x64"),
+        ]
+    elif shutil.which("cc"):
+        command = [
+            "cc",
+            "-std=c11",
+            "-O2",
+            "-DSYGL_HOST",
+            "sample.c",
+            "raster.c",
+            "light.c",
+            "-lm",
+            "-o",
+            "sample.exe",
+        ]
     else:
-        raise unittest.SkipTest('Native C compiler not installed.')
+        raise unittest.SkipTest("Native C compiler not installed.")
     subprocess.run(command, cwd=folder, check=True, timeout=30)
 
 
 class IconColorTests(unittest.TestCase):
     def setUp(self):
-        folder = Path(self.enterContext(tempfile.TemporaryDirectory())) / 'sygl'
+        folder = Path(self.enterContext(tempfile.TemporaryDirectory())) / "sygl"
         self.folder = folder
         shutil.copytree(SYGL, folder)
-        for name in ('gl.c', 'egl.c'):
+        for name in ("gl.c", "egl.c"):
             path = folder / name
-            text = build_icons.fix_frame_logging(path.read_text(encoding='utf-8'))
-            path.write_text(text, encoding='utf-8')
+            text = build_icons.fixFrameLogging(path.read_text(encoding="utf-8"))
+            path.write_text(text, encoding="utf-8")
 
-    def test_isolate_selectors_without_advertising_multitexturing(self):
+    def testIsolateSelectorsWithoutAdvertisingMultitexturing(self):
         icon_color.apply(self.folder)
-        gl = (self.folder / 'gl.c').read_text(encoding='utf-8')
-        tex = (self.folder / 'tex.c').read_text(encoding='utf-8')
-        self.assertIn('GL_MAX_TEXTURE_UNITS: *v = 1;', gl)
-        self.assertIn('c->unit[c->clientTexture].ta', gl)
-        self.assertIn('c->unit[c->activeTexture].texture2D', tex)
-        self.assertNotIn('only unit 0 so far', tex)
-        self.assertNotIn('__builtin_return_address(1)', gl)
+        graphicsSource = (self.folder / "gl.c").read_text(encoding="utf-8")
+        tex = (self.folder / "tex.c").read_text(encoding="utf-8")
+        self.assertIn("GL_MAX_TEXTURE_UNITS: *v = 1;", graphicsSource)
+        self.assertIn("c->unit[c->clientTexture].ta", graphicsSource)
+        self.assertIn("c->unit[c->activeTexture].texture2D", tex)
+        self.assertNotIn("only unit 0 so far", tex)
+        self.assertNotIn("__builtin_return_address(1)", graphicsSource)
 
-    def test_state_and_pixels(self):
+    def testStateAndPixels(self):
         icon_color.apply(self.folder)
         icon_pixmap.apply(self.folder)
         icon_raster.apply(self.folder)
-        (self.folder / 'identity.h').write_text('#define SYGL_GL_VENDOR "test"\n'
-                                               '#define SYGL_GL_RENDERER "test"\n'
-                                               '#define SYGL_GL_VERSION "test"\n')
-        (self.folder / 'n95imports.h').write_text('#define N95_RDebug_Printf printf\n')
-        (self.folder / 'sample.c').write_text(PROGRAM)
+        (self.folder / "identity.h").write_text(
+            '#define SYGL_GL_VENDOR "test"\n'
+            '#define SYGL_GL_RENDERER "test"\n'
+            '#define SYGL_GL_VERSION "test"\n'
+        )
+        (self.folder / "n95imports.h").write_text("#define N95_RDebug_Printf printf\n")
+        (self.folder / "sample.c").write_text(PROGRAM)
         _compile(self.folder)
-        for case in ('selectors', 'rgb', 'rgba', 'texture', 'depth', 'pixmap'):
+        for case in ("selectors", "rgb", "rgba", "texture", "depth", "pixmap"):
             with self.subTest(case=case):
-                result = subprocess.run([self.folder / 'sample.exe', case], cwd=self.folder,
-                                        capture_output=True, text=True, timeout=10)
+                result = subprocess.run(
+                    [self.folder / "sample.exe", case],
+                    cwd=self.folder,
+                    capture_output=True,
+                    text=True,
+                    timeout=10,
+                )
                 self.assertEqual(result.returncode, 0, result.stdout + result.stderr)

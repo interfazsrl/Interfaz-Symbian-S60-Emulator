@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
 # Runs only inside the new Debian 13 staging appliance.
 set -euo pipefail
+
 trap 'echo "Engine setup failed at bootstrap.sh line $LINENO" >&2' ERR
 export DEBIAN_FRONTEND=noninteractive GIT_TERMINAL_PROMPT=0
-qembian=debcf0e8758983bef07d370a21ce4217b33b131b
+qembianRevision=debcf0e8758983bef07d370a21ce4217b33b131b
 
 # Cloud images use a mirror list by default. Stick to the Debian CDN and signed indices.
 cloud-init status --wait
@@ -30,53 +31,69 @@ CONFIG
 grep -q "^$USER:" /etc/subuid || sudo usermod --add-subuids 100000-165535 "$USER"
 grep -q "^$USER:" /etc/subgid || sudo usermod --add-subgids 100000-165535 "$USER"
 
-checkout() {
-    local dir=$1 url=$2 commit=$3
-    if [[ ! -d $dir/.git ]]; then git init -q "$dir"; fi
-    if ! git -C "$dir" cat-file -e "$commit^{commit}" 2>/dev/null; then
-        git -C "$dir" fetch --no-tags --depth=1 "$url" "$commit"
+checkoutRevision() {
+    local repositoryDirectory=$1
+    local repositoryUrl=$2
+    local revision=$3
+
+    if [[ ! -d $repositoryDirectory/.git ]]; then
+        git init -q "$repositoryDirectory"
     fi
-    git -C "$dir" checkout -q --detach "$commit"
-    test "$(git -C "$dir" rev-parse HEAD)" = "$commit"
+    if ! git -C "$repositoryDirectory" cat-file -e "$revision^{commit}" 2>/dev/null; then
+        git -C "$repositoryDirectory" fetch --no-tags --depth=1 "$repositoryUrl" "$revision"
+    fi
+    git -C "$repositoryDirectory" checkout -q --detach "$revision"
+    test "$(git -C "$repositoryDirectory" rev-parse HEAD)" = "$revision"
 }
 
-checkout "$HOME/engine" https://github.com/emgfc/qembian.git "$qembian"
+checkoutRevision "$HOME/engine" https://github.com/emgfc/qembian.git "$qembianRevision"
 cd "$HOME/engine"
-checkout "$HOME/work/elf2e32_next" https://github.com/fedor4ever/elf2e32_next.git \
+checkoutRevision "$HOME/work/elf2e32_next" https://github.com/fedor4ever/elf2e32_next.git \
     6a1d311f54098d2e41e43c2117bfbfe08ba00f11
 mkdir -p external downloads build/logs
-while read -r kind name url pin; do
-    case "$kind:$name" in
-        git:oss.FCL.sf.mw.uiaccelerator|git:symbian_tools_qemu|file:linux-*|file:Gcce*) continue ;;
-        git:*) checkout "external/$name" "$url" "$pin" ;;
+
+while read -r sourceType sourceName sourceUrl sourcePin; do
+    case "$sourceType:$sourceName" in
+        git:oss.FCL.sf.mw.uiaccelerator|git:symbian_tools_qemu|file:linux-*|file:Gcce*)
+            continue
+            ;;
+        git:*)
+            checkoutRevision "external/$sourceName" "$sourceUrl" "$sourcePin"
+            ;;
         file:*)
-            dest="downloads/$name"
-            mkdir -p "$(dirname "$dest")"
-            if [[ -f $HOME/$name ]]; then
-                mv "$HOME/$name" "$dest.part"
-                echo "$pin  $dest.part" | sha256sum --check || {
-                    rm -f "$dest.part"
-                    echo "Replace the invalid copy of $name under .local/engine-inputs before retrying." >&2
+            destination="downloads/$sourceName"
+            mkdir -p "$(dirname "$destination")"
+            if [[ -f $HOME/$sourceName ]]; then
+                mv "$HOME/$sourceName" "$destination.part"
+                echo "$sourcePin  $destination.part" | sha256sum --check || {
+                    rm -f "$destination.part"
+                    echo "Replace the invalid copy of $sourceName under .local/engine-inputs before retrying." >&2
                     exit 1
                 }
-                mv "$dest.part" "$dest"
+                mv "$destination.part" "$destination"
                 continue
             fi
-            if echo "$pin  $dest" | sha256sum --check --status 2>/dev/null; then continue; fi
-            if ! echo "$pin  $dest.part" | sha256sum --check --status 2>/dev/null; then
-                echo "Downloading $name"
-                url=$(echo "$url" | sed 's@^http://web\.@https://web.@')
-                fetch=(curl -fSL --proto '=https' --retry 5 --retry-all-errors --connect-timeout 45)
-                if [[ ! -s $dest.part ]] || ! curl -fSL --proto '=https' --connect-timeout 45 \
-                    -C - -o "$dest.part" "$url"; then
-                    "${fetch[@]}" -o "$dest.part" "$url"
+            if echo "$sourcePin  $destination" | sha256sum --check --status 2>/dev/null; then
+                continue
+            fi
+            if ! echo "$sourcePin  $destination.part" | sha256sum --check --status 2>/dev/null; then
+                echo "Downloading $sourceName"
+                sourceUrl=$(echo "$sourceUrl" | sed 's@^http://web\.@https://web.@')
+                downloadCommand=(
+                    curl -fSL --proto '=https'
+                    --retry 5 --retry-all-errors --connect-timeout 45
+                )
+                if [[ ! -s $destination.part ]] || ! curl -fSL --proto '=https' --connect-timeout 45 \
+                    -C - -o "$destination.part" "$sourceUrl"; then
+                    "${downloadCommand[@]}" -o "$destination.part" "$sourceUrl"
                 fi
             fi
-            echo "$pin  $dest.part" | sha256sum --check || {
-                rm -f "$dest.part"
+            echo "$sourcePin  $destination.part" | sha256sum --check || {
+                rm -f "$destination.part"
                 exit 1
             }
-            mv "$dest.part" "$dest" ;;
+            mv "$destination.part" "$destination"
+            ;;
     esac
 done < sources.lock
 
@@ -84,8 +101,14 @@ done < sources.lock
 python3 "$HOME/legacy_container.py"
 git show HEAD:scripts/in-container.sh | sed '/exec .* run /s/--arch 386/& --network=none --ulimit nofile=4096:4096/' \
     > scripts/in-container.sh
+
 git show HEAD:tools/clang/build-elf2e32.sh | sed '/pids+=(\$!)/a\
-  if (( ${#pids[@]} >= 4 )); then for pid in "${pids[@]}"; do wait "$pid"; done; pids=(); fi' \
+    if (( ${#pids[@]} >= 4 )); then\
+        for compilerProcess in "${pids[@]}"; do\
+            wait "$compilerProcess"\
+        done\
+        pids=()\
+    fi' \
     > tools/clang/build-elf2e32.sh
 # Avoid high-memory parallel link stages in the four-core appliance.
 sed -e 's/--enable-lto/--disable-lto --disable-debug-info --disable-tools --disable-user --disable-guest-agent --disable-gtk --disable-sdl --disable-vnc --disable-curses --disable-capstone --extra-cflags=-O1/' \
@@ -98,6 +121,7 @@ bash scripts/studio-qemu.sh
 bash scripts/studio-eka1.sh
 test -x build/qemu-ngage/build/qemu-system-arm
 test -x build/qemu-modern/install/bin/qemu-system-arm
+
 echo 'Building Symbian tools and kernel...'
 tools/clang/build-elf2e32.sh
 # Upstream checks for the include directory, which exists partway through
@@ -109,25 +133,32 @@ if [[ ! -f build/epocroot/.studio-ready ]]; then
     touch build/epocroot/.studio-ready
 fi
 scripts/build-hosttools.sh
+
 echo 'Compiling the Symbian kernel...'
 # Generate the executive call tables before compiling sexecpers.cpp. This
 # matches tools/device.py without requiring a device or firmware at setup.
-kernel=build/epocroot/sf/os/kernelhwsrv/kernel/eka/kernel
-maps=()
-for file in personalities/*/exec.map; do
-    maps+=("$(basename "$(dirname "$file")")=$file")
+kernelDirectory=build/epocroot/sf/os/kernelhwsrv/kernel/eka/kernel
+personalityMaps=()
+for mapFile in personalities/*/exec.map; do
+    personalityMaps+=("$(basename "$(dirname "$mapFile")")=$mapFile")
 done
-python3 -I tools/personality/gen_exec_map.py "$kernel/execs.txt" "$kernel/execpers_map.h" "${maps[@]}"
-scripts/build-kernel.sh > build/logs/setup-kernel.log 2>&1 || { tail -30 build/logs/setup-kernel.log; exit 1; }
-for file in _template_ekern.exe efile.exe euser_v5.dll efsrv.dll; do
-    test -s "build/epocroot/epoc32/release/armv5/udeb/$file"
+python3 -I tools/personality/gen_exec_map.py \
+    "$kernelDirectory/execs.txt" "$kernelDirectory/execpers_map.h" "${personalityMaps[@]}"
+scripts/build-kernel.sh > build/logs/setup-kernel.log 2>&1 || {
+    tail -30 build/logs/setup-kernel.log
+    exit 1
+}
+for kernelBinary in _template_ekern.exe efile.exe euser_v5.dll efsrv.dll; do
+    test -s "build/epocroot/epoc32/release/armv5/udeb/$kernelBinary"
 done
 test -x build/tools/elf2e32/elf2e32_next
 python3 -c 'from PyQt6 import QtCore, QtGui'
+
 echo 'Installing Symbian graphics and phone tools...'
 python3 "$HOME/mesa_runtime.py"
 python3 "$HOME/build_icons.py" --prepare
 bash "$HOME/build.sh" agent
 bash "$HOME/build.sh" opener
-cat "$HOME/open_package.cpp" "$HOME/build.sh" | sha256sum | cut -d' ' -f1 | tr -d '\n' > build/n95apps/ifzopen.version
+cat "$HOME/open_package.cpp" "$HOME/build.sh" | \
+    sha256sum | cut -d' ' -f1 | tr -d '\n' > build/n95apps/ifzopen.version
 echo 'Qembian is ready for firmware import.'

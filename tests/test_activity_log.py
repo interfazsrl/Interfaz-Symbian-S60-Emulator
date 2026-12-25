@@ -19,61 +19,61 @@ class TestActivityLog(TestCase):
         self.addCleanup(self.parent.deleteLater)
         self.addCleanup(self.dialog.close)
 
-    def test_hidden_history_and_clear(self):
-        d = self.dialog
-        d.record('N95', 'Bluetooth', 'Started')
-        d.show()
-        self.assertFalse(d.isModal())
-        d.close()
-        d.record('N70', 'Camera', 'Second line\n<plain text>')
-        d.show()
-        self.assertRegex(d.log.toPlainText(), r'^\d\d:\d\d:\d\d  \[N95\]  Bluetooth  Started')
-        self.assertIn('[N70]  Camera  Second line\n<plain text>', d.log.toPlainText())
-        self.assertEqual(d.log.blockCount(), 2)
-        d.clear.click()
-        self.assertFalse(d.copy.isEnabled())
-        self.assertTrue(d.log.document().isEmpty())
+    def testHiddenHistoryAndClear(self):
+        dialog = self.dialog
+        dialog.record("N95", "Bluetooth", "Started")
+        dialog.show()
+        self.assertFalse(dialog.isModal())
+        dialog.close()
+        dialog.record("N70", "Camera", "Second line\n<plain text>")
+        dialog.show()
+        self.assertRegex(dialog.log.toPlainText(), r"^\d\d:\d\d:\d\d  \[N95\]  Bluetooth  Started")
+        self.assertIn("[N70]  Camera  Second line\n<plain text>", dialog.log.toPlainText())
+        self.assertEqual(dialog.log.blockCount(), 2)
+        dialog.clear.click()
+        self.assertFalse(dialog.copy.isEnabled())
+        self.assertTrue(dialog.log.document().isEmpty())
 
-    def test_search_wrap_and_copy(self):
-        d = self.dialog
-        d.show()
-        d.record('N95', 'Audio', 'First test')
-        d.record('N70', 'Audio', 'Second TEST')
-        d.search.setText('test')
-        self.assertEqual(d.log.textCursor().selectedText(), 'test')
-        QTest.keyClick(d.search, Qt.Key_Return)
-        self.assertEqual(d.log.textCursor().selectedText(), 'TEST')
-        d.next.click()
-        self.assertEqual(d.log.textCursor().selectedText(), 'test')
-        d.previous.click()
-        self.assertEqual(d.log.textCursor().selectedText(), 'TEST')
-        with patch.object(d.log, 'copy') as selected:
-            d.copy.click()
+    def testSearchWrapAndCopy(self):
+        dialog = self.dialog
+        dialog.show()
+        dialog.record("N95", "Audio", "First test")
+        dialog.record("N70", "Audio", "Second TEST")
+        dialog.search.setText("test")
+        self.assertEqual(dialog.log.textCursor().selectedText(), "test")
+        QTest.keyClick(dialog.search, Qt.Key_Return)
+        self.assertEqual(dialog.log.textCursor().selectedText(), "TEST")
+        dialog.next.click()
+        self.assertEqual(dialog.log.textCursor().selectedText(), "test")
+        dialog.previous.click()
+        self.assertEqual(dialog.log.textCursor().selectedText(), "TEST")
+        with patch.object(dialog.log, "copy") as selected:
+            dialog.copy.click()
             selected.assert_called_once()
-        d.search.setText('missing')
-        self.assertEqual(d.status.text(), 'No matches')
-        d.search.clear()
-        with patch('studio.activity_log.QApplication.clipboard') as clipboard:
-            d.copy.click()
-            clipboard.return_value.setText.assert_called_once_with(d.log.toPlainText())
+        dialog.search.setText("missing")
+        self.assertEqual(dialog.status.text(), "No matches")
+        dialog.search.clear()
+        with patch("studio.activity_log.QApplication.clipboard") as clipboard:
+            dialog.copy.click()
+            clipboard.return_value.setText.assert_called_once_with(dialog.log.toPlainText())
 
-    def test_bounded_and_wrapped(self):
-        d = self.dialog
+    def testBoundedAndWrapped(self):
+        dialog = self.dialog
         for index in range(1502):
-            d.record('E72', 'Network', f'Event {index}\nDetail')
-        self.assertEqual(d.log.blockCount(), 1500)
-        self.assertIn('Event 2', d.log.document().firstBlock().text())
-        d.show()
-        d.resize(d.minimumSize())
+            dialog.record("E72", "Network", f"Event {index}\nDetail")
+        self.assertEqual(dialog.log.blockCount(), 1500)
+        self.assertIn("Event 2", dialog.log.document().firstBlock().text())
+        dialog.show()
+        dialog.resize(dialog.minimumSize())
         self.app.processEvents()
-        scroll = d.log.verticalScrollBar()
+        scroll = dialog.log.verticalScrollBar()
         scroll.setValue(scroll.maximum())
-        d.record('E72', 'Audio', 'x' * 2000)
+        dialog.record("E72", "Audio", "x" * 2000)
         self.app.processEvents()
-        self.assertTrue(d.log.isReadOnly())
-        self.assertEqual(d.log.horizontalScrollBar().maximum(), 0)
+        self.assertTrue(dialog.log.isReadOnly())
+        self.assertEqual(dialog.log.horizontalScrollBar().maximum(), 0)
         self.assertGreater(scroll.maximum(), 0)
         self.assertEqual(scroll.value(), scroll.maximum())
         scroll.setValue(0)
-        d.record('E72', 'Audio', 'Newest')
+        dialog.record("E72", "Audio", "Newest")
         self.assertEqual(scroll.value(), 0)

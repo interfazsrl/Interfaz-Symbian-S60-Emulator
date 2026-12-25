@@ -1,8 +1,5 @@
 """Render portable ringtone previews without a host MIDI device or sound bank."""
 
-from array import array
-from dataclasses import dataclass
-from functools import lru_cache
 import io
 import math
 import random
@@ -10,7 +7,9 @@ import re
 import struct
 import sys
 import wave
-
+from array import array
+from dataclasses import dataclass
+from functools import lru_cache
 
 MAX_FILE_BYTES = 2 * 1024 * 1024
 MAX_WAV_BYTES = 8 * 1024 * 1024
@@ -40,19 +39,19 @@ class _Note:
 
 def _unwrapRiff(data):
     """RIFF chunks have little-endian lengths and are padded to even offsets."""
-    limit = int.from_bytes(data[4:8], 'little') + 8
-    if data[8:12] != b'RMID' or limit > len(data):
-        raise ValueError('Expected a RIFF MIDI ringtone.')
+    limit = int.from_bytes(data[4:8], "little") + 8
+    if data[8:12] != b"RMID" or limit > len(data):
+        raise ValueError("Expected a RIFF MIDI ringtone.")
     offset = 12
     while offset + 8 <= limit:
-        chunk, length = struct.unpack_from('<4sI', data, offset)
+        chunk, length = struct.unpack_from("<4sI", data, offset)
         offset = offset + 8
         if offset + length > limit:
             break
-        if chunk == b'data':
-            return data[offset:offset + length]
+        if chunk == b"data":
+            return data[offset : offset + length]
         offset = offset + length + length % 2
-    raise ValueError('Missing RIFF MIDI data.')
+    raise ValueError("Missing RIFF MIDI data.")
 
 
 def _variableLength(track, offset):
@@ -65,7 +64,7 @@ def _variableLength(track, offset):
         value = value * 128 + (digit & 127)
         if digit < 128:
             return value, offset
-    raise ValueError('Invalid MIDI timing or event length.')
+    raise ValueError("Invalid MIDI timing or event length.")
 
 
 def _trackEvents(track):
@@ -76,7 +75,7 @@ def _trackEvents(track):
         delta, offset = _variableLength(track, offset)
         tick = tick + delta
         if offset >= len(track):
-            raise ValueError('Missing MIDI event.')
+            raise ValueError("Missing MIDI event.")
         status = track[offset]
         if status >= 128:
             offset = offset + 1
@@ -84,24 +83,24 @@ def _trackEvents(track):
         elif runningStatus:
             status = runningStatus
         else:
-            raise ValueError('Missing MIDI status.')
+            raise ValueError("Missing MIDI status.")
 
         if status in (0xF0, 0xF7, 0xFF):
             runningStatus = 0
             meta = None
             if status == 0xFF:
                 if offset >= len(track):
-                    raise ValueError('Missing MIDI metadata.')
+                    raise ValueError("Missing MIDI metadata.")
                 meta = track[offset]
                 offset = offset + 1
             length, offset = _variableLength(track, offset)
             end = offset + length
             if end > len(track):
-                raise ValueError('Truncated MIDI metadata.')
+                raise ValueError("Truncated MIDI metadata.")
             if meta == 0x51:
-                tempo = int.from_bytes(track[offset:end], 'big')
+                tempo = int.from_bytes(track[offset:end], "big")
                 if length != 3 or not tempo:
-                    raise ValueError('Invalid MIDI tempo.')
+                    raise ValueError("Invalid MIDI tempo.")
                 yield tick, TEMPO, 0, tempo, 0
             else:
                 # Preserve rests and end-of-track time, including on conductor tracks.
@@ -116,41 +115,45 @@ def _trackEvents(track):
         if kind in (PROGRAM, 0xD0):
             length = 1
         if kind == 0xF0 or offset + length > len(track):
-            raise ValueError('Invalid MIDI channel event.')
+            raise ValueError("Invalid MIDI channel event.")
         first = track[offset]
         second = 0
         if length == 2:
             second = track[offset + 1]
         if first >= 128 or second >= 128:
-            raise ValueError('Invalid MIDI data byte.')
+            raise ValueError("Invalid MIDI data byte.")
         yield tick, kind, status & 15, first, second
         offset = offset + length
 
 
 def _midiEvents(data):
     if len(data) < 14:
-        raise ValueError('Incomplete MIDI header.')
-    headerSize, layout, count, division = struct.unpack_from('>IHHH', data, 4)
+        raise ValueError("Incomplete MIDI header.")
+    headerSize, layout, count, division = struct.unpack_from(">IHHH", data, 4)
     if headerSize < 6 or layout not in (0, 1) or not 1 <= count <= 64 or not division:
-        raise ValueError('Unsupported MIDI header.')
+        raise ValueError("Unsupported MIDI header.")
     if layout == 0 and count != 1:
-        raise ValueError('Expected one track for MIDI format 0.')
+        raise ValueError("Expected one track for MIDI format 0.")
     offset = 8 + headerSize
     events = []
     for trackIndex in range(count):
-        if data[offset:offset + 4] != b'MTrk' or offset + 8 > len(data):
-            raise ValueError('Missing MIDI track.')
-        size = int.from_bytes(data[offset + 4:offset + 8], 'big')
+        if data[offset : offset + 4] != b"MTrk" or offset + 8 > len(data):
+            raise ValueError("Missing MIDI track.")
+        size = int.from_bytes(data[offset + 4 : offset + 8], "big")
         offset = offset + 8
         if offset + size > len(data):
-            raise ValueError('Truncated MIDI track.')
-        for event in _trackEvents(data[offset:offset + size]):
+            raise ValueError("Truncated MIDI track.")
+        for event in _trackEvents(data[offset : offset + size]):
             if len(events) >= MAX_EVENTS:
-                raise ValueError('Too many MIDI events.')
+                raise ValueError("Too many MIDI events.")
             events.append(event)
         offset = offset + size
     # Stable merge preserves simultaneous program changes and notes in file order.
-    events.sort(key=lambda event: event[0])
+
+    def eventTimestamp(event):
+        return event[0]
+
+    events.sort(key=eventTimestamp)
     return division, events
 
 
@@ -164,7 +167,7 @@ def _timedEvents(data, rate):
         fps = 256 - (division >> 8)
         ticksPerFrame = division & 255
         if fps not in (24, 25, 29, 30) or not ticksPerFrame:
-            raise ValueError('Invalid MIDI frame rate.')
+            raise ValueError("Invalid MIDI frame rate.")
         tempo = 1
         denominator = fps * ticksPerFrame
         if fps == 29:
@@ -219,7 +222,7 @@ def _midiNotes(data, rate, limit):
                     active.pop(key).end = frame
         elif kind == NOTE_ON:
             if len(notes) >= MAX_NOTES:
-                raise ValueError('Too many notes in the ringtone.')
+                raise ValueError("Too many notes in the ringtone.")
             if key in active:
                 active.pop(key).end = frame
             if len(active) >= MAX_VOICES:
@@ -238,42 +241,42 @@ def _midiNotes(data, rate, limit):
     return notes, frame
 
 
-_RTTTL_NOTE = re.compile(r'(\d{0,2})([a-ghp])(#?)(\.?)([0-8]?)(\.?)')
-_SEMITONES = {'c': 0, 'd': 2, 'e': 4, 'f': 5, 'g': 7, 'a': 9, 'b': 11, 'h': 11}
+_RTTTL_NOTE = re.compile(r"(\d{0,2})([a-ghp])(#?)(\.?)([0-8]?)(\.?)")
+_SEMITONES = {"c": 0, "d": 2, "e": 4, "f": 5, "g": 7, "a": 9, "b": 11, "h": 11}
 
 
 def _rtttlNotes(data, rate, limit):
     if len(data) > 65536:
-        raise ValueError('RTTTL file too large.')
-    fields = data.decode('utf-8-sig', errors='replace').lower().split(':', 2)
+        raise ValueError("RTTTL file too large.")
+    fields = data.decode("utf-8-sig", errors="replace").lower().split(":", 2)
     if len(fields) != 3:
-        raise ValueError('Expected MIDI or RTTTL ringtone data.')
-    defaults = {'d': 4, 'o': 6, 'b': 63}
-    for setting in fields[1].split(','):
+        raise ValueError("Expected MIDI or RTTTL ringtone data.")
+    defaults = {"d": 4, "o": 6, "b": 63}
+    for setting in fields[1].split(","):
         if not setting.strip():
             continue
-        match = re.fullmatch(r'\s*([dob])\s*=\s*(\d{1,3})\s*', setting)
+        match = re.fullmatch(r"\s*([dob])\s*=\s*(\d{1,3})\s*", setting)
         if not match:
-            raise ValueError('Invalid RTTTL settings.')
+            raise ValueError("Invalid RTTTL settings.")
         defaults[match[1]] = int(match[2])
-    if not 1 <= defaults['d'] <= 64 or defaults['o'] > 8 or not defaults['b']:
-        raise ValueError('Invalid RTTTL tempo or octave.')
-    wholeNote = rate * 240 / defaults['b']
+    if not 1 <= defaults["d"] <= 64 or defaults["o"] > 8 or not defaults["b"]:
+        raise ValueError("Invalid RTTTL tempo or octave.")
+    wholeNote = rate * 240 / defaults["b"]
     notes = []
     elapsed = 0.0
-    for token in fields[2].split(','):
+    for token in fields[2].split(","):
         match = _RTTTL_NOTE.fullmatch(token.strip())
         if not match:
-            raise ValueError('Invalid RTTTL note.')
+            raise ValueError("Invalid RTTTL note.")
         length, key, sharp, beforeDot, octave, afterDot = match.groups()
-        divisor = int(length or defaults['d'])
+        divisor = int(length or defaults["d"])
         if divisor not in (1, 2, 4, 8, 16, 32, 64):
-            raise ValueError('Invalid RTTTL duration.')
+            raise ValueError("Invalid RTTTL duration.")
         frames = wholeNote / divisor
         if beforeDot or afterDot:
             frames = frames * 1.5
-        if key != 'p':
-            pitch = (int(octave or defaults['o']) + 1) * 12 + _SEMITONES[key] + bool(sharp)
+        if key != "p":
+            pitch = (int(octave or defaults["o"]) + 1) * 12 + _SEMITONES[key] + bool(sharp)
             end = min(limit, round(elapsed + frames * 0.94))
             notes.append(_Note(round(elapsed), end, pitch, 80, 2400))
         elapsed = elapsed + frames
@@ -282,26 +285,25 @@ def _rtttlNotes(data, rate, limit):
     return notes, min(limit, round(elapsed))
 
 
-
 # Harmonic weights and the time until a held note decays to 1/e. One small
 # wavetable per General MIDI family keeps the preview independent of sound fonts.
 _VOICES = (
-    ((1, .40, .18, .07), 1.1),            # piano
-    ((1, .05, .02, .38, 0, 0, .14), .4),  # tuned percussion
-    ((1, .66, .05, .35), 0),              # organ
-    ((1, .33, .24, .12, .06), .65),       # guitar
-    ((1, .35, .08), .95),                 # bass
-    ((1, .56, .38, .19, .12), 0),         # strings
-    ((1, .2, .15), 0),                    # ensemble
-    ((1, .76, .52, .31, .12), 0),         # brass
-    ((1, .07, .42, .05, .16), 0),         # reed
-    ((1, .05), 0),                        # pipe
-    ((1, 0, .33, 0, .2, 0, .14), 0),      # lead
-    ((1, .17, .03), 0),                   # pad
-    ((1, .04, .18, .04, .19), 1.2),       # effects
-    ((1, .23, .42, .16), .5),             # ethnic
-    ((1, .22, .39, .03, .17), .22),       # percussive
-    ((1, .46, .22, .11), .33),            # sound effects
+    ((1, 0.40, 0.18, 0.07), 1.1),  # piano
+    ((1, 0.05, 0.02, 0.38, 0, 0, 0.14), 0.4),  # tuned percussion
+    ((1, 0.66, 0.05, 0.35), 0),  # organ
+    ((1, 0.33, 0.24, 0.12, 0.06), 0.65),  # guitar
+    ((1, 0.35, 0.08), 0.95),  # bass
+    ((1, 0.56, 0.38, 0.19, 0.12), 0),  # strings
+    ((1, 0.2, 0.15), 0),  # ensemble
+    ((1, 0.76, 0.52, 0.31, 0.12), 0),  # brass
+    ((1, 0.07, 0.42, 0.05, 0.16), 0),  # reed
+    ((1, 0.05), 0),  # pipe
+    ((1, 0, 0.33, 0, 0.2, 0, 0.14), 0),  # lead
+    ((1, 0.17, 0.03), 0),  # pad
+    ((1, 0.04, 0.18, 0.04, 0.19), 1.2),  # effects
+    ((1, 0.23, 0.42, 0.16), 0.5),  # ethnic
+    ((1, 0.22, 0.39, 0.03, 0.17), 0.22),  # percussive
+    ((1, 0.46, 0.22, 0.11), 0.33),  # sound effects
 )
 _TABLE_SIZE = 1024
 
@@ -312,8 +314,9 @@ def _wavetable(weights):
     samples = []
     for index in range(_TABLE_SIZE):
         phase = math.tau * index / _TABLE_SIZE
-        value = sum(weight * math.sin(number * phase)
-                    for number, weight in enumerate(weights, start=1))
+        value = sum(
+            weight * math.sin(number * phase) for number, weight in enumerate(weights, start=1)
+        )
         samples.append(value / strength)
     return samples
 
@@ -372,45 +375,45 @@ def _mixDrum(mix, note, rate):
 
 def _stereoBytes(samples, channelCount):
     if channelCount == 1:
-        stereo = array('h', [0]) * (len(samples) * 2)
+        stereo = array("h", [0]) * (len(samples) * 2)
         channels = memoryview(stereo)
         channels[::2] = memoryview(samples)
         channels[1::2] = memoryview(samples)
     else:
         stereo = samples
-    if sys.byteorder != 'little':
+    if sys.byteorder != "little":
         stereo.byteswap()
     return stereo.tobytes()
 
 
 def _renderWave(data, rate, limit):
-    if len(data) > MAX_WAV_BYTES or int.from_bytes(data[4:8], 'little') + 8 > len(data):
-        raise ValueError('Expected a complete WAV file of at most 8 MiB.')
+    if len(data) > MAX_WAV_BYTES or int.from_bytes(data[4:8], "little") + 8 > len(data):
+        raise ValueError("Expected a complete WAV file of at most 8 MiB.")
     try:
-        with wave.open(io.BytesIO(data), 'rb') as source:
+        with wave.open(io.BytesIO(data), "rb") as source:
             channels = source.getnchannels()
             width = source.getsampwidth()
             sourceRate = source.getframerate()
             if channels not in (1, 2) or width not in (1, 2) or not 1000 <= sourceRate <= 192000:
-                raise ValueError('Expected 8-bit or 16-bit mono or stereo PCM.')
+                raise ValueError("Expected 8-bit or 16-bit mono or stereo PCM.")
             # Keep one extra input frame for interpolation at the preview boundary.
             frameCount = min(source.getnframes(), limit * sourceRate // rate + 2)
             raw = source.readframes(frameCount)
             if not frameCount or len(raw) != frameCount * width * channels:
-                raise ValueError('Incomplete WAV samples.')
+                raise ValueError("Incomplete WAV samples.")
     except (wave.Error, EOFError, struct.error, RuntimeError) as error:
-        raise ValueError('Invalid or unsupported PCM WAV file.') from error
+        raise ValueError("Invalid or unsupported PCM WAV file.") from error
 
     if width == 1:
         # 8-bit WAV is unsigned. Leave headroom for the phone's other sounds.
-        samples = array('h', ((value - 128) * 64 for value in raw))
+        samples = array("h", ((value - 128) * 64 for value in raw))
     else:
-        samples = array('h', (value // 4 for value in memoryview(raw).cast('h')))
+        samples = array("h", (value // 4 for value in memoryview(raw).cast("h")))
     outputFrames = min(limit, max(1, round(frameCount * rate / sourceRate)))
     if sourceRate == rate:
-        return _stereoBytes(samples[:outputFrames * channels], channels)
+        return _stereoBytes(samples[: outputFrames * channels], channels)
     samples.extend(samples[-channels:])
-    output = array('h')
+    output = array("h")
     for frame in range(outputFrames):
         index, fraction = divmod(frame * sourceRate, rate)
         offset = index * channels
@@ -422,34 +425,35 @@ def _renderWave(data, rate, limit):
     return _stereoBytes(output, channels)
 
 
-def render_ringtone(data: bytes, rate=44100, max_seconds=45) -> bytes:
+def renderRingtone(data: bytes, rate=44100, maxSeconds=45) -> bytes:
     """Return bounded stereo signed 16-bit little-endian PCM for a phone preview.
 
     Accept SMF 0/1, RIFF MIDI, PCM WAV, Nokia RNG and RTTTL. Never open a device.
     """
-    if type(rate) is not int or not 8000 <= rate <= 48000 or not 0 < max_seconds <= 60:
-        raise ValueError('Unsupported ringtone preview settings.')
-    limit = round(rate * max_seconds)
-    if data.startswith((b'\x02\x4a\x3a', b'\x03\x4a\x44\x3a')):
-        from guest.legacy_sound import render_rng
-        samples = render_rng(data, rate)
+    if type(rate) is not int or not 8000 <= rate <= 48000 or not 0 < maxSeconds <= 60:
+        raise ValueError("Unsupported ringtone preview settings.")
+    limit = round(rate * maxSeconds)
+    if data.startswith((b"\x02\x4a\x3a", b"\x03\x4a\x44\x3a")):
+        from guest.legacy_sound import renderRng
+
+        samples = renderRng(data, rate)
         if not samples:
-            raise ValueError('Unsupported Nokia ringtone.')
-        return samples[:limit * 4]
-    if data.startswith(b'RIFF') and data[8:12] == b'WAVE':
+            raise ValueError("Unsupported Nokia ringtone.")
+        return samples[: limit * 4]
+    if data.startswith(b"RIFF") and data[8:12] == b"WAVE":
         return _renderWave(data, rate, limit)
     if not data or len(data) > MAX_FILE_BYTES:
-        raise ValueError('Ringtone must be between 1 byte and 2 MiB.')
-    if data.startswith(b'RIFF'):
+        raise ValueError("Ringtone must be between 1 byte and 2 MiB.")
+    if data.startswith(b"RIFF"):
         data = _unwrapRiff(data)
-    if data.startswith(b'MThd'):
+    if data.startswith(b"MThd"):
         notes, frames = _midiNotes(data, rate, limit)
     else:
         notes, frames = _rtttlNotes(data, rate, limit)
     if not notes or frames < 1:
-        raise ValueError('No playable notes in this ringtone.')
+        raise ValueError("No playable notes in this ringtone.")
 
-    mix = array('i', [0]) * frames
+    mix = array("i", [0]) * frames
     for note in notes:
         if note.program == DRUM_PROGRAM:
             _mixDrum(mix, note, rate)
@@ -459,7 +463,7 @@ def render_ringtone(data: bytes, rate=44100, max_seconds=45) -> bytes:
     peak = max(max(mix), -min(mix))
     if peak > 12000:
         scale = 12000 / peak
-        mono = array('h', (round(sample * scale) for sample in mix))
+        mono = array("h", (round(sample * scale) for sample in mix))
     else:
-        mono = array('h', mix)
+        mono = array("h", mix)
     return _stereoBytes(mono, 1)

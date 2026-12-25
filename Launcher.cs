@@ -1,28 +1,62 @@
 using System;
-using System.IO;
 using System.Diagnostics;
-using System.Windows.Forms;
+using System.IO;
 using System.Reflection;
+using System.Windows.Forms;
+
 [assembly: AssemblyTitle("Interfaz Symbian S60 Emulator")]
 [assembly: AssemblyProduct("Interfaz Symbian S60 Emulator")]
 [assembly: AssemblyVersion("0.3.1.0")]
-internal static class Launcher {
+
+internal static class Launcher
+{
+    private static string findPythonExecutable(string applicationDirectory)
+    {
+        string bundledPython = Path.Combine(applicationDirectory, "runtime", "pythonw.exe");
+        if (File.Exists(bundledPython))
+        {
+            return bundledPython;
+        }
+
+        string interpreterPathFile = Path.Combine(applicationDirectory, ".local", "pythonw.path");
+        if (File.Exists(interpreterPathFile))
+        {
+            return File.ReadAllText(interpreterPathFile).Trim();
+        }
+
+        return "pythonw.exe";
+    }
+
     [STAThread]
-    static void Main(string[] args) {
-        string root=AppDomain.CurrentDomain.BaseDirectory;
-        string local=Path.Combine(root,".local","pythonw.path");
-        string bundled=Path.Combine(root,"runtime","pythonw.exe");
-        string py=File.Exists(bundled) ? bundled :
-            (File.Exists(local) ? File.ReadAllText(local).Trim() : "pythonw.exe");
-        try {
-            var start=new ProcessStartInfo(py, "-B -X utf8 \""+Path.Combine(root,"app.py")+"\"");
-            if (Array.IndexOf(args,"--start")>=0) start.Arguments+=" --start";
-            start.WorkingDirectory=root;
-            start.UseShellExecute=false;
-            start.CreateNoWindow=true;
-            Process.Start(start);
-        } catch(Exception e) {
-            MessageBox.Show(e.Message,"Interfaz Symbian S60 Emulator",MessageBoxButtons.OK,MessageBoxIcon.Error);
+    private static void Main(string[] arguments)
+    {
+        string applicationDirectory = AppDomain.CurrentDomain.BaseDirectory;
+        string pythonExecutable = findPythonExecutable(applicationDirectory);
+        try
+        {
+            string entryPoint = Path.Combine(applicationDirectory, "app.py");
+            string pythonArguments = "-B -X utf8 \"" + entryPoint + "\"";
+            if (Array.IndexOf(arguments, "--start") >= 0)
+            {
+                pythonArguments = pythonArguments + " --start";
+            }
+
+            var startInfo = new ProcessStartInfo(pythonExecutable, pythonArguments)
+            {
+                WorkingDirectory = applicationDirectory,
+                UseShellExecute = false,
+                CreateNoWindow = true
+            };
+            Process.Start(startInfo);
+        }
+        catch (Exception error)
+        {
+            MessageBox.Show(
+                error.Message,
+                "Interfaz Symbian S60 Emulator",
+                MessageBoxButtons.OK,
+                MessageBoxIcon.Error
+            );
         }
     }
 }

@@ -1,8 +1,9 @@
 """Custom profiles use isolated, synthetic data and never start the local VM."""
+
 import json
-from pathlib import Path
 import tempfile
 import unittest
+from pathlib import Path
 from unittest.mock import patch
 
 from PySide6.QtCore import Qt
@@ -12,9 +13,9 @@ from app import Studio
 from studio import devices, profiles
 from studio.firmware import FirmwareDialog
 from studio.keymap import qcode
-from studio.memory import storage_layout
+from studio.memory import storageLayout
 from studio.runner import Runner
-from studio.variants import identify, roles, variant_id
+from studio.variants import identify, roles, variantId
 from studio_variants_legacy import _profile
 
 
@@ -25,122 +26,168 @@ class Profiles(unittest.TestCase):
 
     def setUp(self):
         self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
-        self.enterContext(patch.object(devices, 'DATA', self.root))
-        self.enterContext(patch.dict('os.environ', {
-            'ProgramFiles(x86)': str(self.root), 'ProgramFiles': str(self.root),
-        }))
+        self.enterContext(patch.object(devices, "DATA", self.root))
+        self.enterContext(
+            patch.dict(
+                "os.environ",
+                {
+                    "ProgramFiles(x86)": str(self.root),
+                    "ProgramFiles": str(self.root),
+                },
+            )
+        )
         self.addCleanup(devices.PHONES.__setitem__, slice(None), devices.PHONES.copy())
-        profiles.load_profiles()
+        profiles.loadProfiles()
 
-    def test_sidebar_dialog_selection_persistence_and_sorting(self):
+    def testSidebarDialogSelectionPersistenceAndSorting(self):
         window = Studio()
         self.addCleanup(window.close)
         window.setAttribute(Qt.WA_DontShowOnScreen)
         window.resize(877, 582)
         window.show()
         self.app.processEvents()
-        self.assertGreater(window.add.mapTo(window,window.add.rect().topLeft()).y(),
-                           window.list.mapTo(window,window.list.rect().bottomLeft()).y())
-        window.search.setText('n95')
+        self.assertGreater(
+            window.add.mapTo(window, window.add.rect().topLeft()).y(),
+            window.list.mapTo(window, window.list.rect().bottomLeft()).y(),
+        )
+        window.search.setText("n95")
         window.list.setCurrentRow(devices.PHONES.index(devices.DEFAULT_PHONE))
         original = window.phone
         dialog = profiles.ProfileDialog(window, original)
         self.assertEqual(dialog.base.currentData(), original.code)
         self.assertEqual(dialog.base.count(), len(devices.BUILTINS))
-        dialog.name.setText('Nokia N9')
-        dialog.code.setText('rm-0320')
+        dialog.name.setText("Nokia N9")
+        dialog.code.setText("rm-0320")
         dialog.create.click()
         self.assertIsNone(dialog.phone)
-        self.assertIn('already', dialog.error.text())
-        dialog.code.setText('rm 600')
+        self.assertIn("already", dialog.error.text())
+        dialog.code.setText("rm 600")
 
         def submit():
             dialog.create.click()
             return dialog.result()
 
-        with patch('app.ProfileDialog', return_value=dialog), patch.object(dialog, 'exec', side_effect=submit):
+        with (
+            patch("app.ProfileDialog", return_value=dialog),
+            patch.object(dialog, "exec", side_effect=submit),
+        ):
             window.add.click()
-        self.assertEqual(window.phone.title, 'N9')
-        self.assertEqual(window.phone.display_name, 'Nokia N9')
-        self.assertEqual(window.phone.code, 'RM-600')
-        self.assertEqual(window.search.text(), '')
+        self.assertEqual(window.phone.title, "N9")
+        self.assertEqual(window.phone.displayName, "Nokia N9")
+        self.assertEqual(window.phone.code, "RM-600")
+        self.assertEqual(window.search.text(), "")
         self.assertTrue(window.rom.isEnabled())
         self.assertFalse(window.start.isEnabled())
         self.assertEqual(window.view.count(), 3)
-        self.assertIn('display', window.face.zones)
+        self.assertIn("display", window.face.zones)
         self.assertEqual(window.list.currentRow(), devices.PHONES.index(window.phone))
-        self.assertLess(window.list.currentRow(), next(i for i, p in enumerate(devices.PHONES) if p.title == 'N70'))
-        window.view.setCurrentText('Media')
+        self.assertLess(
+            window.list.currentRow(),
+            next(
+                phoneIndex
+                for phoneIndex, candidatePhone in enumerate(devices.PHONES)
+                if candidatePhone.title == "N70"
+            ),
+        )
+        window.view.setCurrentText("Media")
         self.assertTrue(window.face.turn)
         self.assertNotEqual(window.editor.skinfile, original.skin)
         window.list.setCurrentRow(devices.PHONES.index(original))
         self.assertEqual(window.phone, original)
         self.assertEqual(window.thumbnails.current, devices.PHONES.index(original))
-        window.search.setText('rm-600')
-        self.assertEqual([p.title for i,p in enumerate(devices.PHONES) if not window.list.isRowHidden(i)], ['N9'])
-        self.assertEqual(json.loads((self.root / 'custom-profiles.json').read_text()),
-                         [dict(title='N9', code='RM-600', template='RM-320')])
+        window.search.setText("rm-600")
+        self.assertEqual(
+            [
+                candidatePhone.title
+                for phoneIndex, candidatePhone in enumerate(devices.PHONES)
+                if not window.list.isRowHidden(phoneIndex)
+            ],
+            ["N9"],
+        )
+        self.assertEqual(
+            json.loads((self.root / "custom-profiles.json").read_text()),
+            [dict(title="N9", code="RM-600", template="RM-320")],
+        )
         current = devices.PHONES.copy()
         devices.PHONES[:] = devices.BUILTINS
-        profiles.load_profiles()
+        profiles.loadProfiles()
         self.assertEqual(devices.PHONES, current)
 
-    def test_other_brands_keep_their_name_and_isolate_their_storage(self):
-        self.assertEqual(devices.DEFAULT_PHONE.display_name, 'Nokia N95 8GB')
-        phone = profiles.add_profile('Samsung i8910', 'gt-i8910', 'RM-356')
-        other = profiles.add_profile('Samsung Omnia', 'i8910', 'RM-356')
-        self.assertEqual(phone.code, 'GT-I8910')
-        self.assertEqual(phone.display_name, 'Samsung i8910')
-        self.assertEqual(other.display_name, 'Samsung Omnia')
+    def testOtherBrandsKeepTheirNameAndIsolateTheirStorage(self):
+        self.assertEqual(devices.DEFAULT_PHONE.displayName, "Nokia N95 8GB")
+        phone = profiles.addProfile("Samsung i8910", "gt-i8910", "RM-356")
+        other = profiles.addProfile("Samsung Omnia", "i8910", "RM-356")
+        self.assertEqual(phone.code, "GT-I8910")
+        self.assertEqual(phone.displayName, "Samsung i8910")
+        self.assertEqual(other.displayName, "Samsung Omnia")
         self.assertNotEqual(phone.state, other.state)
         self.assertNotEqual(phone.skin, phone.template.skin)
         dialog = FirmwareDialog(None, phone)
         self.addCleanup(dialog.deleteLater)
         labels = [widget.text() for widget in dialog.findChildren(QLabel)]
-        self.assertIn('Samsung i8910   /   GT-I8910', labels)
-        self.assertFalse(any('Nokia Samsung' in text for text in labels))
+        self.assertIn("Samsung i8910   /   GT-I8910", labels)
+        self.assertFalse(any("Nokia Samsung" in text for text in labels))
         with self.assertRaises(ValueError):
-            profiles.add_profile('Duplicate', 'GTI8910', 'RM-356')
-        profiles.load_profiles()
+            profiles.addProfile("Duplicate", "GTI8910", "RM-356")
+        profiles.loadProfiles()
         self.assertIn(phone, devices.PHONES)
         self.assertIn(other, devices.PHONES)
-        for bad in ('../123', '1|2', '-I8910', 'GT-I8910"', 'GT-I8910/', 'GT-I8910.', 'COM1',
-                    'GT-I8910:1', 'GT--123', 'RM-0', 'GT-I8910000', 'GT-İ1234', 'GT-I8\n910'):
+        for bad in (
+            "../123",
+            "1|2",
+            "-I8910",
+            'GT-I8910"',
+            "GT-I8910/",
+            "GT-I8910.",
+            "COM1",
+            "GT-I8910:1",
+            "GT--123",
+            "RM-0",
+            "GT-I8910000",
+            "GT-İ1234",
+            "GT-I8\n910",
+        ):
             with self.subTest(code=bad), self.assertRaises(ValueError):
-                profiles.add_profile('Invalid', bad, 'RM-356')
+                profiles.addProfile("Invalid", bad, "RM-356")
 
-    def test_validation_cancel_and_write_failure_leave_profiles_unchanged(self):
-        for title, code, base in (('', '888', 'RM-320'), ('<b>bad', '888', 'RM-320'),
-                                  ('Test', '../888', 'RM-320'), ('Test', '999', 'RM-999')):
+    def testValidationCancelAndWriteFailureLeaveProfilesUnchanged(self):
+        for title, code, base in (
+            ("", "888", "RM-320"),
+            ("<b>bad", "888", "RM-320"),
+            ("Test", "../888", "RM-320"),
+            ("Test", "999", "RM-999"),
+        ):
             with self.assertRaises(ValueError):
-                profiles.add_profile(title, code, base)
-        with patch('studio.profiles.save_json', side_effect=OSError('Disk full')):
+                profiles.addProfile(title, code, base)
+        with patch("studio.profiles.saveJson", side_effect=OSError("Disk full")):
             dialog = profiles.ProfileDialog(None, devices.DEFAULT_PHONE)
-            dialog.name.setText('N97')
-            dialog.code.setText('505')
+            dialog.name.setText("N97")
+            dialog.code.setText("505")
             dialog.create.click()
-            self.assertEqual(dialog.error.text(), 'Disk full')
+            self.assertEqual(dialog.error.text(), "Disk full")
             dialog.reject()
             self.assertEqual(dialog.result(), QDialog.Rejected)
         self.assertFalse(list(self.root.iterdir()))
-        path = self.root / 'custom-profiles.json'
+        path = self.root / "custom-profiles.json"
         path.write_text('[{"engine":"untrusted"}]')
         with self.assertRaises(ValueError):
-            profiles.load_profiles()
+            profiles.loadProfiles()
         self.assertEqual(tuple(devices.PHONES), devices.BUILTINS)
 
-    def test_firmware_mapping_and_isolation_for_every_template(self):
-        for prefix in ('', 'GT-I'):
+    def testFirmwareMappingAndIsolationForEveryTemplate(self):
+        for prefix in ("", "GT-I"):
             with self.subTest(prefix=prefix):
-                self.check_template_files(prefix)
+                self.checkTemplateFiles(prefix)
 
-    def check_template_files(self, prefix):
-        for i, base in enumerate(devices.BUILTINS):
+    def checkTemplateFiles(self, prefix):
+        for phoneIndex, base in enumerate(devices.BUILTINS):
             with self.subTest(template=base.code):
-                phone = profiles.add_profile('Test '+str(i), prefix+str(880+i), base.code)
+                phone = profiles.addProfile(
+                    "Test " + str(phoneIndex), prefix + str(880 + phoneIndex), base.code
+                )
                 self.assertEqual(phone.size, base.size)
-                self.assertEqual(storage_layout(phone), storage_layout(base))
-                self.assertEqual(qcode(phone, 'up'), qcode(base, 'up'))
+                self.assertEqual(storageLayout(phone), storageLayout(base))
+                self.assertEqual(qcode(phone, "up"), qcode(base, "up"))
                 self.assertEqual(roles(phone), roles(base))
                 self.assertNotEqual(phone.skin, base.skin)
                 self.assertNotEqual(phone.state, base.state)
@@ -148,47 +195,52 @@ class Profiles(unittest.TestCase):
                 self.addCleanup(dialog.deleteLater)
                 paths = []
                 for role, hint in dialog.checklist.hints.items():
-                    name = hint.text().split('  or  ')[0].split('  (')[0]
-                    name = name.replace('XXXXXXXX', base.version).replace('<language>', 'English')
-                    name = name.replace('XXXXXXX', '1234567').replace('XXXXXX', '110034')
-                    self.assertTrue(name.replace('-', '').startswith(phone.code.replace('-', '')))
+                    name = hint.text().split("  or  ")[0].split("  (")[0]
+                    name = name.replace("XXXXXXXX", base.version).replace("<language>", "English")
+                    name = name.replace("XXXXXXX", "1234567").replace("XXXXXX", "110034")
+                    self.assertTrue(name.replace("-", "").startswith(phone.code.replace("-", "")))
                     path = self.root / name
-                    path.write_bytes(b'fixture')
+                    path.write_bytes(b"fixture")
                     self.assertEqual(identify(phone, path), role)
                     paths.append(path)
                 dialog.chosen, notice = dialog.merge(reversed(paths))
-                dialog.update_selection(notice)
+                dialog.updateSelection(notice)
                 self.assertTrue(dialog.build.isEnabled(), dialog.note.text())
                 self.assertEqual(dialog.version, phone.version)
-                self.assertEqual(dialog.pairs, [(p, p.name) for p in paths])
-                build = Runner(phone, 'build', dialog.pairs)
-                build.select_build()
-                self.assertRegex(build.variant, r'^[0-9a-f]{12}$')
-                self.assertNotEqual(build.variant, variant_id(base, base.version, dialog.pairs))
+                self.assertEqual(
+                    dialog.pairs, [(firmwarePath, firmwarePath.name) for firmwarePath in paths]
+                )
+                build = Runner(phone, "build", dialog.pairs)
+                build.selectBuild()
+                self.assertRegex(build.variant, r"^[0-9a-f]{12}$")
+                self.assertNotEqual(build.variant, variantId(base, base.version, dialog.pairs))
                 if phone.legacy:
                     self.assertFalse(_profile(phone.engine, build.instance)[1])
                 else:
-                    self.assertTrue(build.engine.startswith(phone.engine+'@'))
-                self.assertNotEqual(build.instance, base.id)
+                    self.assertTrue(build.engine.startswith(phone.engine + "@"))
+                self.assertNotEqual(build.instance, base.profileId)
                 phone.state.parent.mkdir(exist_ok=True)
-                phone.state.write_text(json.dumps(dict(model=phone.engine, firmware=phone.version,
-                                                       variant=build.variant)))
-                run = Runner(phone, 'run')
-                self.assertEqual((build.engine,build.instance), (run.engine,run.instance))
+                phone.state.write_text(
+                    json.dumps(
+                        dict(model=phone.engine, firmware=phone.version, variant=build.variant)
+                    )
+                )
+                run = Runner(phone, "run")
+                self.assertEqual((build.engine, build.instance), (run.engine, run.instance))
                 self.assertFalse(base.state.exists())
 
-    def test_custom_identity_and_manual_role_assignment(self):
-        phone = profiles.add_profile('N97', 'RM-505', 'RM-356')
+    def testCustomIdentityAndManualRoleAssignment(self):
+        phone = profiles.addProfile("N97", "RM-505", "RM-356")
         dialog = FirmwareDialog(None, phone)
         self.addCleanup(dialog.deleteLater)
-        self.assertIsNone(identify(phone, 'RM-356_60.0.003_prd.core.C00'))
+        self.assertIsNone(identify(phone, "RM-356_60.0.003_prd.core.C00"))
         for role, optional in dialog.files:
             if optional:
                 continue
-            path = self.root / ('custom-' + str(len(dialog.chosen)) + '.fpsx')
-            path.write_bytes(b'fixture')
+            path = self.root / ("custom-" + str(len(dialog.chosen)) + ".fpsx")
+            path.write_bytes(b"fixture")
             dialog.chosen, notice = dialog.merge([path], role)
-            self.assertEqual(notice, '')
-        dialog.version_edit.setText('22.0.110')
+            self.assertEqual(notice, "")
+        dialog.versionEdit.setText("22.0.110")
         self.assertTrue(dialog.build.isEnabled(), dialog.note.text())
         self.assertEqual(len(dialog.pairs), 3)

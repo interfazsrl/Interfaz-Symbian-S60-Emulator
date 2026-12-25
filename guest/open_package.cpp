@@ -7,24 +7,34 @@
 #include "entry.inc"
 
 GLDEF_C TInt Main()
+{
+    TFileName packagePath;
+    if (User::CommandLineLength() > packagePath.MaxLength())
     {
-    TFileName path;
-    if (User::CommandLineLength() > path.MaxLength()) return KErrArgument;
-    User::CommandLine(path);
-    _LIT(KPrefix, "E:\\Install\\");
-    if (path.FindF(KPrefix) != 0 || path.LocateReverse('\\') != KPrefix().Length()-1 ||
-        (path.Right(4).CompareF(_L(".sis")) && path.Right(5).CompareF(_L(".sisx"))))
         return KErrArgument;
-    CTrapCleanup* cleanup = CTrapCleanup::New();
-    if (!cleanup) return KErrNoMemory;
-    RApaLsSession apps;
-    TInt error = apps.Connect();
-    if (error == KErrNone)
-        {
-        TThreadId thread;
-        error = apps.StartDocument(path, thread);
-        apps.Close();
-        }
-    delete cleanup;
-    return error;
     }
+    User::CommandLine(packagePath);
+    _LIT(installDirectory, "E:\\Install\\");
+    if (packagePath.FindF(installDirectory) != 0 ||
+        packagePath.LocateReverse('\\') != installDirectory().Length() - 1 ||
+        (packagePath.Right(4).CompareF(_L(".sis")) && packagePath.Right(5).CompareF(_L(".sisx"))))
+    {
+        return KErrArgument;
+    }
+
+    CTrapCleanup* trapCleanup = CTrapCleanup::New();
+    if (!trapCleanup)
+    {
+        return KErrNoMemory;
+    }
+    RApaLsSession applicationSession;
+    TInt error = applicationSession.Connect();
+    if (error == KErrNone)
+    {
+        TThreadId installerThread;
+        error = applicationSession.StartDocument(packagePath, installerThread);
+        applicationSession.Close();
+    }
+    delete trapCleanup;
+    return error;
+}

@@ -8,183 +8,358 @@
 
 // The original 9.1 TLS API identifies the DLL by its entry point.
 extern "C" void _E32Dll();
-TAny* Dll::Tls() { return UserSvr::DllTls(TInt(&_E32Dll)); }
-TInt Dll::SetTls(TAny* p) { return UserSvr::DllSetTls(TInt(&_E32Dll),p); }
-void Dll::FreeTls() { UserSvr::DllFreeTls(TInt(&_E32Dll)); }
+
+TAny* Dll::Tls()
+{
+    return UserSvr::DllTls(TInt(&_E32Dll));
+}
+
+TInt Dll::SetTls(TAny* threadData)
+{
+    return UserSvr::DllSetTls(TInt(&_E32Dll), threadData);
+}
+
+void Dll::FreeTls()
+{
+    UserSvr::DllFreeTls(TInt(&_E32Dll));
+}
 
 class CVideo93 : public CBase
-    {
+{
 public:
-    enum TEvent { EOpen, EPrepared, EFinished };
-    static CVideo93* NewL(MVideoRecorderUtilityObserver& observer)
-        {
-        CVideo93* self=new(ELeave) CVideo93;
-        CleanupStack::PushL(self);
-        self->iObserver=&observer;
-        self->iCallback=new(ELeave) CAsyncCallBack(TCallBack(Dispatch,self),CActive::EPriorityStandard);
-        self->iFps=10;
-        CleanupStack::Pop(self);
-        CAMLOG("recorder ready");
-        return self;
-        }
-    ~CVideo93()
-        {
-        Close();
-        delete iCallback;
-        }
-    static TInt Dispatch(TAny* ptr)
-        {
-        CVideo93* self=static_cast<CVideo93*>(ptr);
-        MVideoRecorderUtilityObserver* obs=self->iObserver;
-        switch (self->iEvent)
-            {
-            case EOpen: obs->MvruoOpenComplete(self->iError); break;
-            case EPrepared: obs->MvruoPrepareComplete(self->iError); break;
-            case EFinished: obs->MvruoRecordComplete(self->iError); break;
-            }
-        return KErrNone;
-        }
-    void Notify(TEvent event, TInt error=KErrNone)
-        {
-        iEvent=event;
-        iError=error;
-        CAMLOG("recorder event %d err=%d",event,error);
-        iCallback->CallBack();
-        }
-    void OpenL(const TDesC& path)
-        {
-        Close();
-        if (path.Length()>iPath.MaxLength()) User::Leave(KErrBadName);
-        iPath.Copy(path);
-        iElapsed=iLast=0;
-        Notify(EOpen);
-        }
-    TUint32 Elapsed() const
-        {
-        return iElapsed+(iRecording ? User::NTickCount()-iStarted : 0);
-        }
-    void StartL()
-        {
-        if (iRecording) return;
-        if (!iPath.Length()) User::Leave(KErrNotReady);
-        if (Dll::Tls() && Dll::Tls()!=this) User::Leave(KErrInUse);
-        if (!iImage) iImage=HBufC8::NewL(RCamera93Sensor::KMaxJpeg);
-        if (!iClip) iClip=CVideo93Clip::NewL(iPath,iLimit);
-        User::LeaveIfError(Dll::SetTls(this));
-        iStarted=User::NTickCount();
-        iRecording=ETrue;
-        CAMLOG("recording started");
-        }
-    void Pause()
-        {
-        if (iRecording)
-            {
-            iElapsed=Elapsed();
-            iRecording=EFalse;
-            if (Dll::Tls()==this) Dll::FreeTls();
-            }
-        }
-    TInt Stop()
-        {
-        Pause();
-        TInt error=KErrNone;
-        if (iClip)
-            {
-            TRAP(error,iClip->FinishL(iElapsed));
-            delete iClip;
-            iClip=NULL;
-            CAMLOG("recording stopped frames=%d ms=%d err=%d",iFrames,iElapsed,error);
-            }
-        delete iImage;
-        iImage=NULL;
-        iFrames=0;
-        return error;
-        }
-    void Close()
-        {
-        if (iCallback) iCallback->Cancel();
-        Stop();
-        iPath.Zero();
-        }
-    static TBool Read(RCamera93Sensor& sensor,TDes8& pixels)
-        {
-        CVideo93* self=static_cast<CVideo93*>(Dll::Tls());
-        if (!self || !self->iRecording) return sensor.Read(pixels);
-        TPtr8 jpeg=self->iImage->Des();
-        const TBool live=sensor.Read(pixels,&jpeg);
-        const TUint32 now=self->Elapsed();
-        TInt error=KErrNone;
-        // The MMS profile has a small maximum clip size. Space its JPEG
-        // samples according to the requested video bitrate where possible.
-        const TInt interval=self->iLimit>0 && self->iLimit<1024*1024 && self->iVideoRate>0 ?
-            Min(1000,Max(100,jpeg.Length()*8000/self->iVideoRate)) : 100;
-        if (live && (!self->iFrames || now-self->iLast>=TUint32(interval)))
-            {
-            TRAP(error,self->iClip->AppendL(jpeg,now));
-            if (!error)
-                {
-                ++self->iFrames;
-                self->iLast=now;
-                }
-            }
-        else if (!live && now-self->iLast>2500) error=KErrNotReady;
-        if (error)
-            {
-            const TInt finish=self->Stop();
-            self->Notify(EFinished,error==KErrOverflow ? finish : error);
-            }
-        return live;
-        }
-    MVideoRecorderUtilityObserver* iObserver;
-    CAsyncCallBack* iCallback;
-    TEvent iEvent;
-    TInt iError,iLimit,iAudioRate,iVideoRate,iFrames;
-    TBool iAudio,iRecording;
-    TReal32 iFps;
-    TSize iSize;
-    TFileName iPath;
-    TUint32 iStarted,iElapsed,iLast;
-    HBufC8* iImage;
-    CVideo93Clip* iClip;
+    enum TEvent
+    {
+        EOpen,
+        EPrepared,
+        EFinished
     };
+
+    static CVideo93* NewL(MVideoRecorderUtilityObserver& observer)
+    {
+        CVideo93* recorder = new (ELeave) CVideo93;
+        CleanupStack::PushL(recorder);
+        recorder->iObserver = &observer;
+        recorder->iEventCallback = new (ELeave)
+            CAsyncCallBack(TCallBack(dispatchEvent, recorder), CActive::EPriorityStandard);
+        recorder->iFramesPerSecond = 10;
+        CleanupStack::Pop(recorder);
+        LOG_CAMERA("recorder ready");
+        return recorder;
+    }
+
+    ~CVideo93()
+    {
+        closeRecorder();
+        delete iEventCallback;
+    }
+
+    static TInt dispatchEvent(TAny* context)
+    {
+        CVideo93* recorder = static_cast<CVideo93*>(context);
+        MVideoRecorderUtilityObserver* observer = recorder->iObserver;
+        switch (recorder->iPendingEvent)
+        {
+            case EOpen:
+                observer->MvruoOpenComplete(recorder->iEventError);
+                break;
+            case EPrepared:
+                observer->MvruoPrepareComplete(recorder->iEventError);
+                break;
+            case EFinished:
+                observer->MvruoRecordComplete(recorder->iEventError);
+                break;
+        }
+        return KErrNone;
+    }
+
+    void notifyObserver(TEvent event, TInt error = KErrNone)
+    {
+        iPendingEvent = event;
+        iEventError = error;
+        LOG_CAMERA("recorder event %d err=%d", event, error);
+        iEventCallback->CallBack();
+    }
+
+    void openRecordingL(const TDesC& path)
+    {
+        closeRecorder();
+        if (path.Length() > iPath.MaxLength())
+        {
+            User::Leave(KErrBadName);
+        }
+        iPath.Copy(path);
+        iLastFrameMilliseconds = 0;
+        iElapsedMilliseconds = 0;
+        notifyObserver(EOpen);
+    }
+
+    TUint32 elapsedMilliseconds() const
+    {
+        if (!iRecording)
+        {
+            return iElapsedMilliseconds;
+        }
+        const TUint32 currentSegmentMilliseconds = User::NTickCount() - iStartTick;
+        return iElapsedMilliseconds + currentSegmentMilliseconds;
+    }
+
+    void startRecordingL()
+    {
+        if (iRecording)
+        {
+            return;
+        }
+        if (!iPath.Length())
+        {
+            User::Leave(KErrNotReady);
+        }
+        if (Dll::Tls() && Dll::Tls() != this)
+        {
+            User::Leave(KErrInUse);
+        }
+        if (!iJpegBuffer)
+        {
+            iJpegBuffer = HBufC8::NewL(RCamera93Sensor::KMaxJpegBytes);
+        }
+        if (!iClip)
+        {
+            iClip = CVideo93Clip::NewL(iPath, iMaximumClipBytes);
+        }
+        User::LeaveIfError(Dll::SetTls(this));
+        iStartTick = User::NTickCount();
+        iRecording = ETrue;
+        LOG_CAMERA("recording started");
+    }
+
+    void pauseRecording()
+    {
+        if (iRecording)
+        {
+            iElapsedMilliseconds = elapsedMilliseconds();
+            iRecording = EFalse;
+            if (Dll::Tls() == this)
+            {
+                Dll::FreeTls();
+            }
+        }
+    }
+
+    TInt stopRecording()
+    {
+        pauseRecording();
+        TInt error = KErrNone;
+        if (iClip)
+        {
+            TRAP(error, iClip->FinishL(iElapsedMilliseconds));
+            delete iClip;
+            iClip = NULL;
+            LOG_CAMERA("recording stopped frames=%d ms=%d err=%d", iFrameCount,
+                       iElapsedMilliseconds, error);
+        }
+        delete iJpegBuffer;
+        iJpegBuffer = NULL;
+        iFrameCount = 0;
+        return error;
+    }
+
+    void closeRecorder()
+    {
+        if (iEventCallback)
+        {
+            iEventCallback->Cancel();
+        }
+        stopRecording();
+        iPath.Zero();
+    }
+
+    // The MMS profile has a small maximum clip size. Space its JPEG
+    // samples according to the requested video bitrate where possible.
+    TInt sampleIntervalMilliseconds(TInt jpegBytes) const
+    {
+        const TInt minimumInterval = 100;
+        const TInt maximumInterval = 1000;
+        const TInt mmsLimitBytes = 1024 * 1024;
+        if (iMaximumClipBytes <= 0 || iMaximumClipBytes >= mmsLimitBytes || iVideoBitrate <= 0)
+        {
+            return minimumInterval;
+        }
+        const TInt requestedInterval = jpegBytes * 8000 / iVideoBitrate;
+        return Min(maximumInterval, Max(minimumInterval, requestedInterval));
+    }
+
+    static TBool readSensorFrame(RCamera93Sensor& sensor, TDes8& pixels)
+    {
+        CVideo93* recorder = static_cast<CVideo93*>(Dll::Tls());
+        if (!recorder || !recorder->iRecording)
+        {
+            return sensor.readFrame(pixels);
+        }
+        TPtr8 jpeg = recorder->iJpegBuffer->Des();
+        const TBool frameAvailable = sensor.readFrame(pixels, &jpeg);
+        const TUint32 elapsedTime = recorder->elapsedMilliseconds();
+        const TUint32 timeSinceLastFrame = elapsedTime - recorder->iLastFrameMilliseconds;
+        const TUint32 frameTimeoutMilliseconds = 2500;
+        TInt error = KErrNone;
+        const TInt intervalMilliseconds = recorder->sampleIntervalMilliseconds(jpeg.Length());
+        if (frameAvailable &&
+            (!recorder->iFrameCount || timeSinceLastFrame >= TUint32(intervalMilliseconds)))
+        {
+            TRAP(error, recorder->iClip->AppendL(jpeg, elapsedTime));
+            if (!error)
+            {
+                recorder->iFrameCount = recorder->iFrameCount + 1;
+                recorder->iLastFrameMilliseconds = elapsedTime;
+            }
+        }
+        else if (!frameAvailable && timeSinceLastFrame > frameTimeoutMilliseconds)
+        {
+            error = KErrNotReady;
+        }
+        if (error)
+        {
+            const TInt finalizationError = recorder->stopRecording();
+            if (error == KErrOverflow)
+            {
+                error = finalizationError;
+            }
+            recorder->notifyObserver(EFinished, error);
+        }
+        return frameAvailable;
+    }
+
+    MVideoRecorderUtilityObserver* iObserver;
+    CAsyncCallBack* iEventCallback;
+    TEvent iPendingEvent;
+    TInt iEventError;
+    TInt iMaximumClipBytes;
+    TInt iAudioBitrate;
+    TInt iVideoBitrate;
+    TInt iFrameCount;
+    TBool iAudioEnabled;
+    TBool iRecording;
+    TReal32 iFramesPerSecond;
+    TSize iFrameSize;
+    TFileName iPath;
+    TUint32 iStartTick;
+    TUint32 iElapsedMilliseconds;
+    TUint32 iLastFrameMilliseconds;
+    HBufC8* iJpegBuffer;
+    CVideo93Clip* iClip;
+};
 
 // EABI entry points used by the RM-55 camera engine. The implicit first
 // argument of a member function is its recorder instance.
-extern "C" {
-EXPORT_C void IFZVideoLimit(CVideo93* v,TInt value) { v->iLimit=value; }
-EXPORT_C void IFZVideoAudioRate(CVideo93* v,TInt value) { v->iAudioRate=value; }
-EXPORT_C void IFZVideoAudio(CVideo93* v,TBool value) { v->iAudio=value; }
-EXPORT_C void IFZVideoVideoRate(CVideo93* v,TInt value) { v->iVideoRate=value; }
-EXPORT_C TInt IFZVideoCommand(CVideo93*,const TMMFMessageDestinationPckg&,TInt cmd,const TDesC8&,const TDesC8&)
-    { CAMLOG("video command %d",cmd); return KErrNotSupported; }
-EXPORT_C void IFZVideoFps(CVideo93* v,TReal32 value) { v->iFps=value; }
-EXPORT_C void IFZVideoSize(CVideo93* v,const TSize& size)
-    { v->iSize=size; CAMLOG("video size %dx%d",size.iWidth,size.iHeight); }
-EXPORT_C CVideo93* IFZVideoNewL(MVideoRecorderUtilityObserver& obs,TInt,TInt) { return CVideo93::NewL(obs); }
-EXPORT_C TInt IFZVideoStop(CVideo93* v) { return v->Stop(); }
-EXPORT_C void IFZVideoClose(CVideo93* v) { v->Close(); }
-EXPORT_C void IFZVideoPause(CVideo93* v) { v->Pause(); }
-EXPORT_C void IFZVideoRecord(CVideo93* v)
+extern "C"
+{
+    EXPORT_C void IFZVideoLimit(CVideo93* recorder, TInt maximumBytes)
     {
-    TRAPD(error,v->StartL());
-    if (error) { v->Stop(); v->Notify(CVideo93::EFinished,error); }
+        recorder->iMaximumClipBytes = maximumBytes;
     }
-EXPORT_C void IFZVideoPrepare(CVideo93* v)
+
+    EXPORT_C void IFZVideoAudioRate(CVideo93* recorder, TInt bitrate)
     {
-    CAMLOG("video limit=%d bitrate=%d",v->iLimit,v->iVideoRate);
-    v->Notify(CVideo93::EPrepared);
+        recorder->iAudioBitrate = bitrate;
     }
-EXPORT_C void IFZVideoOpenL(CVideo93* v,const TDesC& file,TInt,TUid,TUid,const TDesC8&,TFourCC)
-    { v->OpenL(file); }
-EXPORT_C TInt IFZVideoGetRate(CVideo93* v) { return v->iAudioRate; }
-EXPORT_C TBool IFZVideoGetAudio(CVideo93*) { return EFalse; }
-EXPORT_C TTimeIntervalMicroSeconds IFZVideoAvailable(CVideo93* v)
+
+    EXPORT_C void IFZVideoAudio(CVideo93* recorder, TBool enabled)
     {
-    const TInt perSecond=v->iVideoRate>0 ? Max(1,v->iVideoRate/8) : 64*1024;
-    const TInt64 seconds=v->iLimit>0 ? Max(1,v->iLimit/perSecond) : 3600;
-    return TTimeIntervalMicroSeconds(seconds*1000000);
+        recorder->iAudioEnabled = enabled;
     }
-EXPORT_C TTimeIntervalMicroSeconds IFZVideoDuration(CVideo93* v)
-    { return TTimeIntervalMicroSeconds(TInt64(v->Elapsed())*1000); }
+
+    EXPORT_C void IFZVideoVideoRate(CVideo93* recorder, TInt bitrate)
+    {
+        recorder->iVideoBitrate = bitrate;
+    }
+
+    EXPORT_C TInt IFZVideoCommand(CVideo93*, const TMMFMessageDestinationPckg&, TInt command,
+                                  const TDesC8&, const TDesC8&)
+    {
+        LOG_CAMERA("video command %d", command);
+        return KErrNotSupported;
+    }
+
+    EXPORT_C void IFZVideoFps(CVideo93* recorder, TReal32 framesPerSecond)
+    {
+        recorder->iFramesPerSecond = framesPerSecond;
+    }
+
+    EXPORT_C void IFZVideoSize(CVideo93* recorder, const TSize& frameSize)
+    {
+        recorder->iFrameSize = frameSize;
+        LOG_CAMERA("video size %dx%d", frameSize.iWidth, frameSize.iHeight);
+    }
+
+    EXPORT_C CVideo93* IFZVideoNewL(MVideoRecorderUtilityObserver& observer, TInt, TInt)
+    {
+        return CVideo93::NewL(observer);
+    }
+
+    EXPORT_C TInt IFZVideoStop(CVideo93* recorder)
+    {
+        return recorder->stopRecording();
+    }
+
+    EXPORT_C void IFZVideoClose(CVideo93* recorder)
+    {
+        recorder->closeRecorder();
+    }
+
+    EXPORT_C void IFZVideoPause(CVideo93* recorder)
+    {
+        recorder->pauseRecording();
+    }
+
+    EXPORT_C void IFZVideoRecord(CVideo93* recorder)
+    {
+        TRAPD(error, recorder->startRecordingL());
+        if (error)
+        {
+            recorder->stopRecording();
+            recorder->notifyObserver(CVideo93::EFinished, error);
+        }
+    }
+
+    EXPORT_C void IFZVideoPrepare(CVideo93* recorder)
+    {
+        LOG_CAMERA("video limit=%d bitrate=%d", recorder->iMaximumClipBytes,
+                   recorder->iVideoBitrate);
+        recorder->notifyObserver(CVideo93::EPrepared);
+    }
+
+    EXPORT_C void IFZVideoOpenL(CVideo93* recorder, const TDesC& filePath, TInt, TUid, TUid,
+                                const TDesC8&, TFourCC)
+    {
+        recorder->openRecordingL(filePath);
+    }
+
+    EXPORT_C TInt IFZVideoGetRate(CVideo93* recorder)
+    {
+        return recorder->iAudioBitrate;
+    }
+
+    EXPORT_C TBool IFZVideoGetAudio(CVideo93*)
+    {
+        return EFalse;
+    }
+
+    EXPORT_C TTimeIntervalMicroSeconds IFZVideoAvailable(CVideo93* recorder)
+    {
+        TInt bytesPerSecond = 64 * 1024;
+        if (recorder->iVideoBitrate > 0)
+        {
+            bytesPerSecond = Max(1, recorder->iVideoBitrate / 8);
+        }
+        TInt64 availableSeconds = 3600;
+        if (recorder->iMaximumClipBytes > 0)
+        {
+            availableSeconds = Max(1, recorder->iMaximumClipBytes / bytesPerSecond);
+        }
+        return TTimeIntervalMicroSeconds(availableSeconds * 1000000);
+    }
+
+    EXPORT_C TTimeIntervalMicroSeconds IFZVideoDuration(CVideo93* recorder)
+    {
+        return TTimeIntervalMicroSeconds(TInt64(recorder->elapsedMilliseconds()) * 1000);
+    }
 }
 #endif

@@ -1,16 +1,29 @@
 """Application menus and preferences independent of the selected phone."""
-from pathlib import Path
+
 import json
+from pathlib import Path
 
 from PySide6.QtCore import Qt, QUrl
 from PySide6.QtGui import QDesktopServices
-from PySide6.QtWidgets import (QApplication, QCheckBox, QDialog, QFileDialog, QHBoxLayout, QLabel,
-                               QListWidget, QListWidgetItem, QMessageBox, QTextBrowser, QVBoxLayout)
+from PySide6.QtWidgets import (
+    QApplication,
+    QCheckBox,
+    QDialog,
+    QFileDialog,
+    QHBoxLayout,
+    QLabel,
+    QListWidget,
+    QListWidgetItem,
+    QMessageBox,
+    QTextBrowser,
+    QVBoxLayout,
+)
+
 from . import __version__
-from .design import apply_style, button, label, night, theme_css
+from .design import applyStyle, button, label, night, themeCss
 from .devices import PHONES
-from .phone_menu import menu_icon
-from .shortcuts import KeyboardDialog, defaults, load_map
+from .phone_menu import menuIcon
+from .shortcuts import KeyboardDialog, defaults, loadMap
 
 NOTES = """### What's new
 
@@ -27,66 +40,91 @@ NOTES = """### What's new
 
 
 class Workspace:
-    def __init__(self, host, *key_tables):
+    def __init__(self, host, *keyTables):
         self.host = host
-        self.key_tables = key_tables
-        self.settings = host.layout_settings
+        self.keyTables = keyTables
+        self.settings = host.layoutSettings
         self.worker = None
         self.dialogs = {}
         self.updater = None
-        self.project(self.settings.value('activeProject', ''), save=False)
+        self.project(self.settings.value("activeProject", ""), save=False)
         bar = host.menuBar()
         bar.setNativeMenuBar(False)
-        file = bar.addMenu('File')
-        self.add = file.addAction('Add profile', host.add_profile)
-        file.addAction('New project…', self.new_project)
+        file = bar.addMenu("File")
+        self.add = file.addAction("Add profile", host.addProfile)
+        file.addAction("New project…", self.newProject)
         file.addSeparator()
-        file.addAction('Close emulator', host.close)
-        edit = bar.addMenu('Edit')
-        edit.addAction('Settings', self.preferences)
-        edit.addAction('Manage projects', self.manage)
-        view = bar.addMenu('View')
+        file.addAction("Close emulator", host.close)
+        edit = bar.addMenu("Edit")
+        edit.addAction("Settings", self.preferences)
+        edit.addAction("Manage projects", self.manage)
+        view = bar.addMenu("View")
         self.toggles = {}
-        for name, widgets in [('Sidebar', (host.side,)), ('Header', (host.header,)),
-                              ('Footer', (host.footer, host.side_footer))]:
+        for name, widgets in [
+            ("Sidebar", (host.side,)),
+            ("Header", (host.header,)),
+            ("Footer", (host.footer, host.sideFooter)),
+        ]:
             act = view.addAction(name)
             act.setCheckable(True)
-            act.toggled.connect(lambda checked, n=name, ws=widgets: self.visibility(n, ws, checked))
-            act.setChecked(self.settings.value('show' + name, True, type=bool))
+
+            def updateSectionVisibility(checked, panelName=name, panelWidgets=widgets):
+                return self.visibility(panelName, panelWidgets, checked)
+
+            act.toggled.connect(updateSectionVisibility)
+            act.setChecked(self.settings.value("show" + name, True, type=bool))
             if not act.isChecked():
                 self.visibility(name, widgets, False)
             self.toggles[name] = act
-        self.theme = view.addAction('Night mode')
+        self.theme = view.addAction("Night mode")
         self.theme.setCheckable(True)
-        self.theme.setChecked(self.settings.value('night', False, type=bool))
+        self.theme.setChecked(self.settings.value("night", False, type=bool))
         if self.theme.isChecked() != night():
-            apply_style(QApplication.instance(), self.theme.isChecked())
-            host.menu_button.setIcon(menu_icon())
-        self.theme.triggered.connect(self.change_theme)
+            applyStyle(QApplication.instance(), self.theme.isChecked())
+            host.menuButton.setIcon(menuIcon())
+        self.theme.triggered.connect(self.changeTheme)
         view.addSeparator()
-        view.addAction('Network monitor', lambda: self.tool('network'))
-        view.addAction('Live stats', lambda: self.tool('stats'))
-        help_menu = bar.addMenu('Help')
-        self.menus = (file, edit, view, help_menu)
-        host.help = help_menu.addAction('Documentation', host.guide)
-        help_menu.addAction('Keyboard shortcuts', self.shortcuts)
-        help_menu.addSeparator()
-        help_menu.addAction("What's new", self.news)
-        help_menu.addAction('Send feedback', self.feedback)
-        help_menu.addAction('Check for updates', self.check_updates)
-        help_menu.addSeparator()
-        host.about = help_menu.addAction('About', host.show_about)
 
-    def initial_row(self):
-        last = self.settings.value('lastPhone') if self.settings.value('rememberPhone', True, type=bool) else None
-        return next((i for i, p in enumerate(PHONES) if p.id == last), 0)
+        def openNetworkMonitor():
+            return self.tool("network")
+
+        view.addAction("Network monitor", openNetworkMonitor)
+
+        def openLiveStats():
+            return self.tool("stats")
+
+        view.addAction("Live stats", openLiveStats)
+        helpMenu = bar.addMenu("Help")
+        self.menus = (file, edit, view, helpMenu)
+        host.help = helpMenu.addAction("Documentation", host.guide)
+        helpMenu.addAction("Keyboard shortcuts", self.shortcuts)
+        helpMenu.addSeparator()
+        helpMenu.addAction("What's new", self.news)
+        helpMenu.addAction("Send feedback", self.feedback)
+        helpMenu.addAction("Check for updates", self.checkUpdates)
+        helpMenu.addSeparator()
+        host.about = helpMenu.addAction("About", host.showAbout)
+
+    def initialRow(self):
+        if self.settings.value("rememberPhone", True, type=bool):
+            last = self.settings.value("lastPhone")
+        else:
+            last = None
+        return next(
+            (
+                index
+                for index, candidatePhone in enumerate(PHONES)
+                if candidatePhone.profileId == last
+            ),
+            0,
+        )
 
     def selected(self, phone):
-        self.default_keys = defaults(phone, *self.key_tables)
-        self.keys = load_map(self.settings, phone, self.default_keys)
+        self.defaultKeys = defaults(phone, *self.keyTables)
+        self.keys = loadMap(self.settings, phone, self.defaultKeys)
         if not self.host.auxiliary:
-            self.settings.setValue('lastPhone', phone.id)
-        for key in ('profiler', 'debugger', 'inspector'):
+            self.settings.setValue("lastPhone", phone.profileId)
+        for key in ("profiler", "debugger", "inspector"):
             if key in self.dialogs:
                 self.dialogs[key].close()
 
@@ -94,81 +132,98 @@ class Workspace:
         self.host.menu.dismiss()
         for widget in widgets:
             widget.setVisible(checked)
-        self.settings.setValue('show' + name, checked)
+        self.settings.setValue("show" + name, checked)
 
-    def change_theme(self, dark):
-        apply_style(QApplication.instance(), dark)
-        self.settings.setValue('night', dark)
+    def changeTheme(self, dark):
+        applyStyle(QApplication.instance(), dark)
+        self.settings.setValue("night", dark)
         from .resource_panel import STYLE
-        for w in set(self.host.windows) | {self.host}:
-            w.menu_button.setIcon(menu_icon(w.menu.opened))
-            w.workspace.theme.setChecked(dark)
-            w.face.update()
-            w.list.viewport().update()
-            if w.resource_window:
-                w.resource_window.panel.setStyleSheet(theme_css(STYLE))
 
-    def show_fps(self):
-        return self.settings.value('showFPS', True, type=bool)
+        for window in set(self.host.windows) | {self.host}:
+            window.menuButton.setIcon(menuIcon(window.menu.opened))
+            window.workspace.theme.setChecked(dark)
+            window.face.update()
+            window.list.viewport().update()
+            if window.resourceWindow:
+                window.resourceWindow.panel.setStyleSheet(themeCss(STYLE))
+
+    def showFps(self):
+        return self.settings.value("showFPS", True, type=bool)
 
     def preferences(self):
-        dlg = QDialog(self.host)
-        dlg.setWindowTitle('Settings')
-        dlg.setMinimumWidth(365)
-        body = QVBoxLayout(dlg)
+        dialogWindow = QDialog(self.host)
+        dialogWindow.setWindowTitle("Settings")
+        dialogWindow.setMinimumWidth(365)
+        body = QVBoxLayout(dialogWindow)
         body.setContentsMargins(22, 20, 22, 18)
         body.setSpacing(16)
-        body.addWidget(label('General', 'title'))
+        body.addWidget(label("General", "title"))
         opts = {}
-        for key, text in [('rememberPhone', 'Reopen the last phone'), ('showFPS', 'Show FPS while running')]:
+        for key, text in [
+            ("rememberPhone", "Reopen the last phone"),
+            ("showFPS", "Show FPS while running"),
+        ]:
             box = QCheckBox(text)
             box.setChecked(self.settings.value(key, True, type=bool))
             body.addWidget(box)
             opts[key] = box
         buttons = QHBoxLayout()
         buttons.addStretch()
-        buttons.addWidget(button('Cancel', dlg.reject, 'subtle'))
-        buttons.addWidget(button('Save', dlg.accept, 'primary'))
+        buttons.addWidget(button("Cancel", dialogWindow.reject, "subtle"))
+        buttons.addWidget(button("Save", dialogWindow.accept, "primary"))
         body.addLayout(buttons)
-        if dlg.exec():
+        if dialogWindow.exec():
             for key, box in opts.items():
                 self.settings.setValue(key, box.isChecked())
-            for w in self.host.windows:
-                if w.worker and w.worker.action == 'run':
-                    w.face.fps.setVisible(self.show_fps())
-        dlg.deleteLater()
+            for window in self.host.windows:
+                if window.worker and window.worker.action == "run":
+                    window.face.fps.setVisible(self.showFps())
+        dialogWindow.deleteLater()
 
     def projects(self):
         try:
-            rows = json.loads(self.settings.value('projects', '[]'))
+            rows = json.loads(self.settings.value("projects", "[]"))
             if isinstance(rows, list):
-                return [p for p in rows if isinstance(p, str) and p]
+                return [
+                    projectPath
+                    for projectPath in rows
+                    if isinstance(projectPath, str) and projectPath
+                ]
         except (ValueError, TypeError):
             pass
         return []
 
     def project(self, path, save=True):
-        folder = Path(path) if path else None
+        if path:
+            folder = Path(path)
+        else:
+            folder = None
         if folder and not folder.is_dir():
             folder = None
-        self.host.project_dir = folder
-        self.host.setWindowTitle(f'Interfaz Symbian S60 Emulator v{__version__}' +
-                                 ('   /   ' + folder.name if folder else ''))
+        self.host.projectDir = folder
+        if folder:
+            projectSuffix = "   /   " + folder.name
+        else:
+            projectSuffix = ""
+        self.host.setWindowTitle(f"Interfaz Symbian S60 Emulator v{__version__}" + projectSuffix)
         if save and not self.host.auxiliary:
-            self.settings.setValue('activeProject', str(folder) if folder else '')
+            if folder:
+                self.settings.setValue("activeProject", str(folder))
+            else:
+                self.settings.setValue("activeProject", "")
 
-    def new_project(self):
-        path = QFileDialog.getExistingDirectory(self.host, 'Create or choose a project folder')
+    def newProject(self):
+        path = QFileDialog.getExistingDirectory(self.host, "Create or choose a project folder")
         if path:
             projects = list(dict.fromkeys([path, *self.projects()]))
-            self.settings.setValue('projects', json.dumps(projects))
+            self.settings.setValue("projects", json.dumps(projects))
             self.project(path)
 
     def manage(self):
-        dlg = QDialog(self.host)
-        dlg.setWindowTitle('Manage projects')
-        dlg.resize(550, 385)
-        body = QVBoxLayout(dlg)
+        dialogWindow = QDialog(self.host)
+        dialogWindow.setWindowTitle("Manage projects")
+        dialogWindow.resize(550, 385)
+        body = QVBoxLayout(dialogWindow)
         body.setContentsMargins(18, 18, 18, 18)
         projects = QListWidget()
         body.addWidget(projects)
@@ -181,7 +236,7 @@ class Workspace:
                 row = QListWidgetItem(str(Path(path)), projects)
                 row.setData(Qt.UserRole, path)
                 row.setToolTip(path)
-                if Path(path) == self.host.project_dir:
+                if Path(path) == self.host.projectDir:
                     projects.setCurrentItem(row)
             if projects.currentRow() == -1 and projects.count():
                 projects.setCurrentRow(0)
@@ -191,32 +246,53 @@ class Workspace:
             if not row:
                 return
             path = row.data(Qt.UserRole)
-            if what == 'remove':
-                self.settings.setValue('projects', json.dumps([x for x in self.projects() if x != path]))
-                if self.host.project_dir == Path(path):
-                    self.project('')
+            if what == "remove":
+                self.settings.setValue(
+                    "projects",
+                    json.dumps(
+                        [otherProject for otherProject in self.projects() if otherProject != path]
+                    ),
+                )
+                if self.host.projectDir == Path(path):
+                    self.project("")
                 refresh()
             elif not Path(path).is_dir():
-                QMessageBox.warning(dlg, 'Projects', 'Folder not found.')
-            elif what == 'folder':
+                QMessageBox.warning(dialogWindow, "Projects", "Folder not found.")
+            elif what == "folder":
                 QDesktopServices.openUrl(QUrl.fromLocalFile(path))
             else:
                 self.project(path)
-                dlg.accept()
+                dialogWindow.accept()
 
         def create():
-            self.new_project()
+            self.newProject()
             refresh()
 
-        buttons.addWidget(button('New project', create))
-        buttons.addWidget(button('Open folder', lambda: action('folder')))
-        buttons.addWidget(button('Remove from list', lambda: action('remove')))
+        buttons.addWidget(button("New project", create))
+
+        def openProjectFolder():
+            return action("folder")
+
+        buttons.addWidget(button("Open folder", openProjectFolder))
+
+        def removeProjectFromList():
+            return action("remove")
+
+        buttons.addWidget(button("Remove from list", removeProjectFromList))
         buttons.addStretch()
-        buttons.addWidget(button('Use project', lambda: action('use'), 'primary'))
-        projects.itemDoubleClicked.connect(lambda *_: action('use'))
+
+        def useSelectedProject():
+            return action("use")
+
+        buttons.addWidget(button("Use project", useSelectedProject, "primary"))
+
+        def useDoubleClickedProject(*_):
+            return action("use")
+
+        projects.itemDoubleClicked.connect(useDoubleClickedProject)
         refresh()
-        dlg.exec()
-        dlg.deleteLater()
+        dialogWindow.exec()
+        dialogWindow.deleteLater()
 
     def shortcuts(self, edit=False):
         self.host.release()
@@ -226,34 +302,37 @@ class Workspace:
         self.host.face.setFocus()
 
     def news(self):
-        dlg = QDialog(self.host)
-        dlg.setWindowTitle("What's new")
-        dlg.resize(610, 485)
-        layout = QVBoxLayout(dlg)
-        layout.addWidget(label('Interfaz Symbian S60 Emulator v' + __version__, 'title'))
+        dialogWindow = QDialog(self.host)
+        dialogWindow.setWindowTitle("What's new")
+        dialogWindow.resize(610, 485)
+        layout = QVBoxLayout(dialogWindow)
+        layout.addWidget(label("Interfaz Symbian S60 Emulator v" + __version__, "title"))
         text = QTextBrowser()
         text.setMarkdown(NOTES)
         layout.addWidget(text)
-        layout.addWidget(button('Close', dlg.accept), 0, Qt.AlignRight)
-        dlg.exec()
-        dlg.deleteLater()
+        layout.addWidget(button("Close", dialogWindow.accept), 0, Qt.AlignRight)
+        dialogWindow.exec()
+        dialogWindow.deleteLater()
 
     def feedback(self):
-        dlg = QDialog(self.host)
-        dlg.setWindowTitle('Send feedback')
-        body = QVBoxLayout(dlg)
+        dialogWindow = QDialog(self.host)
+        dialogWindow.setWindowTitle("Send feedback")
+        body = QVBoxLayout(dialogWindow)
         body.setContentsMargins(24, 20, 24, 16)
         body.setSpacing(16)
-        text = QLabel('For technical support, email <a href="mailto:devsupport@interfaz.ro">devsupport@interfaz.ro</a>.')
+        text = QLabel(
+            'For technical support, email <a href="mailto:devsupport@interfaz.ro">devsupport@interfaz.ro</a>.'
+        )
         text.setOpenExternalLinks(True)
         text.setTextInteractionFlags(Qt.TextBrowserInteraction)
         body.addWidget(text)
-        body.addWidget(button('Close', dlg.accept), 0, Qt.AlignRight)
-        dlg.exec()
-        dlg.deleteLater()
+        body.addWidget(button("Close", dialogWindow.accept), 0, Qt.AlignRight)
+        dialogWindow.exec()
+        dialogWindow.deleteLater()
 
-    def check_updates(self):
+    def checkUpdates(self):
         from .updates import UpdateDialog
+
         if self.updater is None:
             self.updater = UpdateDialog(self.host)
         self.updater.check()
@@ -264,22 +343,27 @@ class Workspace:
             return
         self.worker = worker
         for dialog in list(self.dialogs.values()):
-            if hasattr(dialog, 'bind'):
+            if hasattr(dialog, "bind"):
                 dialog.bind(worker)
 
     def frame(self):
-        profiler = self.dialogs.get('profiler')
+        profiler = self.dialogs.get("profiler")
         if profiler:
             profiler.frame()
 
     def tool(self, key):
-        from .developer import create_tool
+        from .developer import createTool
+
         self.host.release()
         if key not in self.dialogs:
-            dialog = self.dialogs[key] = create_tool(key, self.host)
-            dialog.finished.connect(lambda: self.dialogs.pop(key, None))
+            dialog = self.dialogs[key] = createTool(key, self.host)
+
+            def forgetClosedDialog():
+                return self.dialogs.pop(key, None)
+
+            dialog.finished.connect(forgetClosedDialog)
             dialog.finished.connect(dialog.deleteLater)
-            if hasattr(dialog, 'bind'):
+            if hasattr(dialog, "bind"):
                 dialog.bind(self.worker)
         dialog = self.dialogs[key]
         dialog.showNormal()

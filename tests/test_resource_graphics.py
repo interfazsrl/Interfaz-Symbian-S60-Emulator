@@ -1,38 +1,47 @@
 """Verify display limits and live rendering choices without a guest or ROM."""
+
 import threading
 from unittest import TestCase
 from unittest.mock import Mock
 
-from studio_graphics import LiveGraphics, N95_8GB, PUREVIEW, intervals, renderer, settings
+from studio_graphics import N95_8GB, PUREVIEW, LiveGraphics, intervals, renderer, settings
 
 
 class TestRendering(TestCase):
-    def test_only_the_sygl_board_can_select_software_or_host(self):
-        for suffix in ('', '@35.0.001-ifz-012345abcdef'):
-            for mode in ('auto', 'host', 'soft', 'unknown', None):
+    def testOnlyTheSyglBoardCanSelectSoftwareOrHost(self):
+        for suffix in ("", "@35.0.001-ifz-012345abcdef"):
+            for mode in ("auto", "host", "soft", "unknown", None):
                 with self.subTest(suffix=suffix, mode=mode):
-                    self.assertEqual(renderer(N95_8GB + suffix, mode), 'soft' if mode == 'soft' else 'host')
-                    self.assertEqual(renderer(PUREVIEW + suffix, mode), 'host')
-                    for board in ('nokia-n95-rm159', 'nokia-n93-rm55', 'nokia-5800-rm356', 'nokia6600'):
-                        self.assertEqual(renderer(board + suffix, mode), 'soft')
+                    if mode == "soft":
+                        self.assertEqual(renderer(N95_8GB + suffix, mode), "soft")
+                    else:
+                        self.assertEqual(renderer(N95_8GB + suffix, mode), "host")
+                    self.assertEqual(renderer(PUREVIEW + suffix, mode), "host")
+                    for board in (
+                        "nokia-n95-rm159",
+                        "nokia-n93-rm55",
+                        "nokia-5800-rm356",
+                        "nokia6600",
+                    ):
+                        self.assertEqual(renderer(board + suffix, mode), "soft")
 
-    def test_adaptive_periods_respect_the_cap_even_when_idle(self):
+    def testAdaptivePeriodsRespectTheCapEvenWhenIdle(self):
         for legacy, default in ((True, (20, 65)), (False, (16, 33))):
-            for invalid in (0, None, False, 9, 61, 25.5, '20', {}):
+            for invalid in (0, None, False, 9, 61, 25.5, "20", {}):
                 self.assertEqual(intervals(legacy, invalid), default)
             for fps in range(10, 61):
                 active, idle = intervals(legacy, fps)
-                self.assertLessEqual(1000/active, fps)
+                self.assertLessEqual(1000 / active, fps)
                 self.assertGreaterEqual(idle, active)
             self.assertEqual(intervals(legacy, 10), (100, 100))
         self.assertEqual(intervals(True, 25), (40, 65))
         self.assertEqual(intervals(False, 30), (34, 34))
         self.assertEqual(intervals(False, 60), (17, 33))
 
-    def test_bad_launch_options_do_not_break_startup(self):
-        for raw in ('', '{', '[]', '0', 'null', None):
+    def testBadLaunchOptionsDoNotBreakStartup(self):
+        for raw in ("", "{", "[]", "0", "null", None):
             self.assertEqual(settings(raw), {})
-        self.assertEqual(settings('{"fps":30}'), {'fps': 30})
+        self.assertEqual(settings('{"fps":30}'), {"fps": 30})
 
 
 class TestLiveGraphics(TestCase):
@@ -41,53 +50,65 @@ class TestLiveGraphics(TestCase):
         self.done = threading.Event()
         self.notify = Mock()
         self.worker = LiveGraphics(self.client, self.done, self.notify)
-        self.addCleanup(self.close_worker)
+        self.addCleanup(self.closeWorker)
 
-    def close_worker(self):
+    def closeWorker(self):
         self.done.set()
         self.worker.changed.set()
         self.worker.join(2)
         self.assertFalse(self.worker.is_alive())
 
-    def test_808_live_changes_are_checked_and_do_not_block_input(self):
+    def test808LiveChangesAreCheckedAndDoNotBlockInput(self):
         entered, release, restored = threading.Event(), threading.Event(), threading.Event()
-        actual = {'msaa': 4, 'filter': 'auto'}
+        actual = {"msaa": 4, "filter": "auto"}
         writes = []
 
         def qmp(request, timeout):
-            args = request['args']
-            if request['cmd'] == 'qom-set':
+            args = request["args"]
+            if request["cmd"] == "qom-set":
                 entered.set()
                 release.wait(2)
-                actual[args['property']] = args['value']
-                writes.append((args['property'], args['value']))
+                actual[args["property"]] = args["value"]
+                writes.append((args["property"], args["value"]))
             elif len(writes) == 4:
                 restored.set()
-            return {'ok': True, 'return': actual[args['property']]}
+            return {"ok": True, "return": actual[args["property"]]}
 
         self.client.call.side_effect = qmp
         self.worker.start()
-        self.worker.configure({'msaa': 4, 'filter': 'auto'})
-        self.worker.configure({'msaa': 16, 'filter': 'invalid', 'compose': 'guest'})
-        self.worker.configure({'msaa': 0, 'filter': 'linear'})
+        self.worker.configure({"msaa": 4, "filter": "auto"})
+        self.worker.configure({"msaa": 16, "filter": "invalid", "compose": "guest"})
+        self.worker.configure({"msaa": 0, "filter": "linear"})
         self.assertTrue(entered.wait(2))
-        self.worker.configure({'msaa': 2, 'filter': 'nearest'})
-        self.worker.configure({'msaa': 4, 'filter': 'auto'})
+        self.worker.configure({"msaa": 2, "filter": "nearest"})
+        self.worker.configure({"msaa": 4, "filter": "auto"})
         release.set()
         self.assertTrue(restored.wait(2))
-        self.assertEqual(writes, [('msaa', 0), ('filter', 'linear'), ('msaa', 4), ('filter', 'auto')])
+        self.assertEqual(
+            writes, [("msaa", 0), ("filter", "linear"), ("msaa", 4), ("filter", "auto")]
+        )
         for (request, timeout), _ in self.client.call.call_args_list:
-            self.assertEqual(request['op'], 'qmp')
-            self.assertEqual(request['args']['path'], '/machine/gl')
+            self.assertEqual(request["op"], "qmp")
+            self.assertEqual(request["args"]["path"], "/machine/gl")
             self.assertEqual(timeout, 2)
         self.notify.assert_not_called()
 
-    def test_rejected_and_unconfirmed_changes_report_errors(self):
+    def testRejectedAndUnconfirmedChangesReportErrors(self):
         failed = threading.Event()
-        self.client.call.side_effect = [{'ok': False}, {'ok': True}, {'ok': True, 'return': 'auto'}]
-        self.notify.side_effect = lambda *args: failed.set() if self.notify.call_count == 2 else None
+        self.client.call.side_effect = [{"ok": False}, {"ok": True}, {"ok": True, "return": "auto"}]
+
+        def signalSecondNotification(*args):
+            if self.notify.call_count == 2:
+                return failed.set()
+            else:
+                return None
+
+        self.notify.side_effect = signalSecondNotification
         self.worker.start()
-        self.worker.configure({'msaa': 2, 'filter': 'nearest'})
+        self.worker.configure({"msaa": 2, "filter": "nearest"})
         self.assertTrue(failed.wait(2))
-        self.assertEqual([c.args[0] for c in self.notify.call_args_list], ['resource-message'] * 2)
+        self.assertEqual(
+            [notificationCall.args[0] for notificationCall in self.notify.call_args_list],
+            ["resource-message"] * 2,
+        )
         self.assertTrue(self.worker.is_alive())

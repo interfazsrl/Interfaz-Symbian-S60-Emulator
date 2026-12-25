@@ -13,206 +13,265 @@
 #endif
 #include "entry.inc"
 
-_LIT(KName, "Interfaz Internet");
-_LIT(KApn, "internet");
+_LIT(accessPointName, "Interfaz Internet");
+_LIT(packetNetworkName, "internet");
 
-static TUint32 PacketModemL(CCommsDatabase& db)
+static TUint32 findPacketModemL(CCommsDatabase& database)
+{
+    CCommsDbTableView* tableView = database.OpenTableLC(TPtrC(MODEM_BEARER));
+    TUint32 modemId = 0;
+    for (TInt recordResult = tableView->GotoFirstRecord(); recordResult == KErrNone;
+         recordResult = tableView->GotoNextRecord())
     {
-    CCommsDbTableView* v=db.OpenTableLC(TPtrC(MODEM_BEARER));
-    TUint32 id=0;
-    for (TInt r=v->GotoFirstRecord(); r==KErrNone; r=v->GotoNextRecord())
+        TBuf<128> networkInterface;
+        TBuf<128> modemName;
+        TRAP_IGNORE(tableView->ReadTextL(TPtrC(MODEM_NIF_NAME), networkInterface));
+        tableView->ReadTextL(TPtrC(COMMDB_NAME), modemName);
+        if (networkInterface.FindF(_L("rawip")) >= 0 || modemName.CompareF(_L("GPRS Modem")) == 0)
         {
-        TBuf<128> nif, name;
-        TRAP_IGNORE(v->ReadTextL(TPtrC(MODEM_NIF_NAME), nif));
-        v->ReadTextL(TPtrC(COMMDB_NAME), name);
-        if (nif.FindF(_L("rawip"))>=0 || name.CompareF(_L("GPRS Modem"))==0)
-            {
-            v->ReadUintL(TPtrC(COMMDB_ID), id);
+            tableView->ReadUintL(TPtrC(COMMDB_ID), modemId);
             break;
-            }
         }
-    CleanupStack::PopAndDestroy(v);
-    if (!id) User::Leave(KErrNotSupported);
-    return id;
     }
-
-static TUint32 InsertL(CCommsDbTableView& table)
+    CleanupStack::PopAndDestroy(tableView);
+    if (!modemId)
     {
-    TUint32 id;
-    User::LeaveIfError(table.InsertRecord(id));
-    table.WriteTextL(TPtrC(COMMDB_NAME), KName);
-    return id;
+        User::Leave(KErrNotSupported);
     }
+    return modemId;
+}
 
-static TUint32 CreateL(CCommsDatabase& db, TUint32 bearer)
+static TUint32 insertNamedRecordL(CCommsDbTableView& table)
+{
+    TUint32 recordId;
+    User::LeaveIfError(table.InsertRecord(recordId));
+    table.WriteTextL(TPtrC(COMMDB_NAME), accessPointName);
+    return recordId;
+}
+
+static TUint32 createAccessPointL(CCommsDatabase& database, TUint32 modemId)
+{
+    CCommsDbTableView* tableView = database.OpenTableLC(TPtrC(NETWORK));
+    TUint32 networkId = insertNamedRecordL(*tableView);
+    User::LeaveIfError(tableView->PutRecordChanges());
+    CleanupStack::PopAndDestroy(tableView);
+
+    tableView = database.OpenTableLC(TPtrC(OUTGOING_GPRS));
+    TUint32 serviceId = insertNamedRecordL(*tableView);
+    tableView->WriteLongTextL(TPtrC(GPRS_APN), packetNetworkName);
+    tableView->WriteUintL(TPtrC(GPRS_PDP_TYPE), 0);
+    tableView->WriteTextL(TPtrC(GPRS_IF_NETWORKS), _L("ip"));
+    tableView->WriteBoolL(TPtrC(GPRS_IF_PROMPT_FOR_AUTH), EFalse);
+    tableView->WriteBoolL(TPtrC(GPRS_IP_ADDR_FROM_SERVER), ETrue);
+    tableView->WriteBoolL(TPtrC(GPRS_IP_DNS_ADDR_FROM_SERVER), ETrue);
+    tableView->WriteBoolL(TPtrC(GPRS_DISABLE_PLAIN_TEXT_AUTH), EFalse);
+    tableView->WriteUintL(TPtrC(GPRS_AP_TYPE), 2);
+    User::LeaveIfError(tableView->PutRecordChanges());
+    CleanupStack::PopAndDestroy(tableView);
+
+    tableView = database.OpenTableLC(TPtrC(IAP));
+    TUint32 accessPointId = insertNamedRecordL(*tableView);
+    tableView->WriteTextL(TPtrC(IAP_SERVICE_TYPE), TPtrC(OUTGOING_GPRS));
+    tableView->WriteUintL(TPtrC(IAP_SERVICE), serviceId);
+    tableView->WriteTextL(TPtrC(IAP_BEARER_TYPE), TPtrC(MODEM_BEARER));
+    tableView->WriteUintL(TPtrC(IAP_BEARER), modemId);
+    tableView->WriteUintL(TPtrC(IAP_NETWORK), networkId);
+    tableView->WriteUintL(TPtrC(IAP_NETWORK_WEIGHTING), 0);
+    tableView->WriteUintL(TPtrC(IAP_LOCATION), 2);
+    User::LeaveIfError(tableView->PutRecordChanges());
+    CleanupStack::PopAndDestroy(tableView);
+    return accessPointId;
+}
+
+static TUint32 findAccessPointL(CCommsDatabase& database)
+{
+    TUint32 accessPointId = 0;
+    CCommsDbTableView* tableView =
+        database.OpenViewMatchingTextLC(TPtrC(IAP), TPtrC(COMMDB_NAME), accessPointName);
+    TInt result = tableView->GotoFirstRecord();
+    if (result == KErrNone)
     {
-    CCommsDbTableView* v=db.OpenTableLC(TPtrC(NETWORK));
-    TUint32 network=InsertL(*v);
-    User::LeaveIfError(v->PutRecordChanges());
-    CleanupStack::PopAndDestroy(v);
-
-    v=db.OpenTableLC(TPtrC(OUTGOING_GPRS));
-    TUint32 service=InsertL(*v);
-    v->WriteLongTextL(TPtrC(GPRS_APN), KApn);
-    v->WriteUintL(TPtrC(GPRS_PDP_TYPE), 0);
-    v->WriteTextL(TPtrC(GPRS_IF_NETWORKS), _L("ip"));
-    v->WriteBoolL(TPtrC(GPRS_IF_PROMPT_FOR_AUTH), EFalse);
-    v->WriteBoolL(TPtrC(GPRS_IP_ADDR_FROM_SERVER), ETrue);
-    v->WriteBoolL(TPtrC(GPRS_IP_DNS_ADDR_FROM_SERVER), ETrue);
-    v->WriteBoolL(TPtrC(GPRS_DISABLE_PLAIN_TEXT_AUTH), EFalse);
-    v->WriteUintL(TPtrC(GPRS_AP_TYPE), 2);
-    User::LeaveIfError(v->PutRecordChanges());
-    CleanupStack::PopAndDestroy(v);
-
-    v=db.OpenTableLC(TPtrC(IAP));
-    TUint32 id=InsertL(*v);
-    v->WriteTextL(TPtrC(IAP_SERVICE_TYPE), TPtrC(OUTGOING_GPRS));
-    v->WriteUintL(TPtrC(IAP_SERVICE), service);
-    v->WriteTextL(TPtrC(IAP_BEARER_TYPE), TPtrC(MODEM_BEARER));
-    v->WriteUintL(TPtrC(IAP_BEARER), bearer);
-    v->WriteUintL(TPtrC(IAP_NETWORK), network);
-    v->WriteUintL(TPtrC(IAP_NETWORK_WEIGHTING), 0);
-    v->WriteUintL(TPtrC(IAP_LOCATION), 2);
-    User::LeaveIfError(v->PutRecordChanges());
-    CleanupStack::PopAndDestroy(v);
-    return id;
-    }
-
-static TUint32 EnsureL()
-    {
-    CCommsDatabase* db=CCommsDatabase::NewL(EDatabaseTypeIAP);
-    CleanupStack::PushL(db);
-    TUint32 id=0;
-    CCommsDbTableView* v=db->OpenViewMatchingTextLC(TPtrC(IAP), TPtrC(COMMDB_NAME), KName);
-    TInt result=v->GotoFirstRecord();
-    if (result==KErrNone)
+        TBuf<128> serviceType;
+        tableView->ReadTextL(TPtrC(IAP_SERVICE_TYPE), serviceType);
+        if (serviceType.CompareF(TPtrC(OUTGOING_GPRS)))
         {
-        TBuf<128> type;
-        v->ReadTextL(TPtrC(IAP_SERVICE_TYPE), type);
-        if (type.CompareF(TPtrC(OUTGOING_GPRS))) User::Leave(KErrAlreadyExists);
-        v->ReadUintL(TPtrC(COMMDB_ID), id);
+            User::Leave(KErrAlreadyExists);
         }
-    else if (result!=KErrNotFound) User::Leave(result);
-    CleanupStack::PopAndDestroy(v);
-    if (!id)
-        {
-        TUint32 bearer=PacketModemL(*db);
-        User::LeaveIfError(db->BeginTransaction());
-        TRAPD(err, id=CreateL(*db, bearer));
-        if (err==KErrNone) err=db->CommitTransaction();
-        if (err!=KErrNone)
-            {
-            db->RollbackTransaction();
-            User::Leave(err);
-            }
-        }
-    CleanupStack::PopAndDestroy(db);
-    return id;
+        tableView->ReadUintL(TPtrC(COMMDB_ID), accessPointId);
     }
+    else if (result != KErrNotFound)
+    {
+        User::Leave(result);
+    }
+    CleanupStack::PopAndDestroy(tableView);
+    return accessPointId;
+}
+
+static TUint32 ensureAccessPointL()
+{
+    CCommsDatabase* database = CCommsDatabase::NewL(EDatabaseTypeIAP);
+    CleanupStack::PushL(database);
+    TUint32 accessPointId = findAccessPointL(*database);
+    if (!accessPointId)
+    {
+        TUint32 modemId = findPacketModemL(*database);
+        User::LeaveIfError(database->BeginTransaction());
+        TRAPD(error, accessPointId = createAccessPointL(*database, modemId));
+        if (error == KErrNone)
+        {
+            error = database->CommitTransaction();
+        }
+        if (error != KErrNone)
+        {
+            database->RollbackTransaction();
+            User::Leave(error);
+        }
+    }
+    CleanupStack::PopAndDestroy(database);
+    return accessPointId;
+}
 
 #ifdef IFZ_SNAP
-static void AddToInternetL(TUint32 id)
+static void addConnectionMethodL(RCmManagerExt& manager, RCmDestinationExt& destination,
+                                 TUint32 accessPointId)
+{
+    RCmConnectionMethodExt connectionMethod = manager.ConnectionMethodL(accessPointId);
+    CleanupClosePushL(connectionMethod);
+    TRAPD(error, destination.AddConnectionMethodL(connectionMethod));
+    if (error == KErrNone)
     {
-    RCmManagerExt cm;
-    cm.OpenL();
-    CleanupClosePushL(cm);
-    RArray<TUint32> ids;
-    CleanupClosePushL(ids);
-    cm.AllDestinationsL(ids);
-    for (TInt i=0; i<ids.Count(); ++i)
-        {
-        RCmDestinationExt dest=cm.DestinationL(ids[i]);
-        CleanupClosePushL(dest);
-        TBool internet=dest.MetadataL(CMManager::ESnapMetadataInternet);
-        if (!internet)
-            {
-            TRAP_IGNORE(internet=dest.MetadataL(CMManager::ESnapMetadataPurpose)==CMManager::ESnapPurposeInternet);
-            }
-        if (internet)
-            {
-            RCmConnectionMethodExt method=cm.ConnectionMethodL(id);
-            CleanupClosePushL(method);
-            TRAPD(err, dest.AddConnectionMethodL(method));
-            if (err==KErrNone) dest.UpdateL();
-            else if (err!=KErrAlreadyExists) User::Leave(err);
-            CleanupStack::PopAndDestroy(&method);
-            }
-        CleanupStack::PopAndDestroy(&dest);
-        if (internet) break;
-        }
-    CleanupStack::PopAndDestroy(&ids);
-    CleanupStack::PopAndDestroy(&cm);
+        destination.UpdateL();
     }
+    else if (error != KErrAlreadyExists)
+    {
+        User::Leave(error);
+    }
+    CleanupStack::PopAndDestroy(&connectionMethod);
+}
+
+static void addToInternetDestinationL(TUint32 accessPointId)
+{
+    RCmManagerExt manager;
+    manager.OpenL();
+    CleanupClosePushL(manager);
+
+    RArray<TUint32> destinationIds;
+    CleanupClosePushL(destinationIds);
+    manager.AllDestinationsL(destinationIds);
+
+    for (TInt destinationIndex = 0; destinationIndex < destinationIds.Count();
+         destinationIndex = destinationIndex + 1)
+    {
+        RCmDestinationExt destination = manager.DestinationL(destinationIds[destinationIndex]);
+        CleanupClosePushL(destination);
+        TBool isInternetDestination = destination.MetadataL(CMManager::ESnapMetadataInternet);
+        if (!isInternetDestination)
+        {
+            TRAP_IGNORE(isInternetDestination =
+                            destination.MetadataL(CMManager::ESnapMetadataPurpose) ==
+                            CMManager::ESnapPurposeInternet);
+        }
+        if (isInternetDestination)
+        {
+            addConnectionMethodL(manager, destination, accessPointId);
+        }
+        CleanupStack::PopAndDestroy(&destination);
+        if (isInternetDestination)
+        {
+            break;
+        }
+    }
+    CleanupStack::PopAndDestroy(&destinationIds);
+    CleanupStack::PopAndDestroy(&manager);
+}
 #endif
+
+static void waitForRequestL(TRequestStatus& requestStatus)
+{
+    User::WaitForRequest(requestStatus);
+    User::LeaveIfError(requestStatus.Int());
+}
 
 // Explicit diagnostic only. Normal access-point provisioning never contacts a site.
-static void ProbeL(TUint32 id)
-    {
-    RSocketServ service;
-    User::LeaveIfError(service.Connect());
-    CleanupClosePushL(service);
+static void testConnectionL(TUint32 accessPointId)
+{
+    RSocketServ socketServer;
+    User::LeaveIfError(socketServer.Connect());
+    CleanupClosePushL(socketServer);
+
     RConnection connection;
-    User::LeaveIfError(connection.Open(service));
+    User::LeaveIfError(connection.Open(socketServer));
     CleanupClosePushL(connection);
-    TCommDbConnPref prefs;
-    prefs.SetIapId(id);
-    prefs.SetDialogPreference(ECommDbDialogPrefDoNotPrompt);
-    TRequestStatus status;
-    connection.Start(prefs, status);
-    User::WaitForRequest(status);
-    User::LeaveIfError(status.Int());
+    TCommDbConnPref connectionPreferences;
+    connectionPreferences.SetIapId(accessPointId);
+    connectionPreferences.SetDialogPreference(ECommDbDialogPrefDoNotPrompt);
+    TRequestStatus requestStatus;
+    connection.Start(connectionPreferences, requestStatus);
+    waitForRequestL(requestStatus);
     RDebug::Printf("IFZAP: packet data connected");
+
     RHostResolver resolver;
-    User::LeaveIfError(resolver.Open(service, KAfInet, KProtocolInetUdp, connection));
+    User::LeaveIfError(resolver.Open(socketServer, KAfInet, KProtocolInetUdp, connection));
     CleanupClosePushL(resolver);
-    TNameEntry entry;
-    User::LeaveIfError(resolver.GetByName(_L("example.com"), entry));
+    TNameEntry hostEntry;
+    User::LeaveIfError(resolver.GetByName(_L("example.com"), hostEntry));
     RDebug::Printf("IFZAP: DNS resolved");
-    TInetAddr address=TInetAddr::Cast(entry().iAddr);
+    TInetAddr address = TInetAddr::Cast(hostEntry().iAddr);
     address.SetPort(80);
+
     RSocket socket;
-    User::LeaveIfError(socket.Open(service, KAfInet, KSockStream, KProtocolInetTcp, connection));
+    User::LeaveIfError(
+        socket.Open(socketServer, KAfInet, KSockStream, KProtocolInetTcp, connection));
     CleanupClosePushL(socket);
-    socket.Connect(address, status);
-    User::WaitForRequest(status);
-    User::LeaveIfError(status.Int());
-    socket.Write(_L8("GET / HTTP/1.0\r\nHost: example.com\r\nConnection: close\r\n\r\n"), status);
-    User::WaitForRequest(status);
-    User::LeaveIfError(status.Int());
-    TBuf8<12> reply;
-    socket.Read(reply, status);
-    User::WaitForRequest(status);
-    User::LeaveIfError(status.Int());
-    if (reply.Length()!=12 || reply.Left(5)!=_L8("HTTP/")) User::Leave(KErrCorrupt);
-    RDebug::Printf("IFZAP: HTTP %c%c%c",reply[9],reply[10],reply[11]);
-    if (reply.Mid(9)!=_L8("200")) User::Leave(KErrGeneral);
-    CleanupStack::PopAndDestroy(4, &service);
+    socket.Connect(address, requestStatus);
+    waitForRequestL(requestStatus);
+    socket.Write(_L8("GET / HTTP/1.0\r\nHost: example.com\r\nConnection: close\r\n\r\n"),
+                 requestStatus);
+    waitForRequestL(requestStatus);
+
+    TBuf8<12> response;
+    socket.Read(response, requestStatus);
+    waitForRequestL(requestStatus);
+    if (response.Length() != 12 || response.Left(5) != _L8("HTTP/"))
+    {
+        User::Leave(KErrCorrupt);
     }
+    RDebug::Printf("IFZAP: HTTP %c%c%c", response[9], response[10], response[11]);
+    if (response.Mid(9) != _L8("200"))
+    {
+        User::Leave(KErrGeneral);
+    }
+    CleanupStack::PopAndDestroy(4, &socketServer);
+}
 
 GLDEF_C TInt Main()
+{
+    CTrapCleanup* trapCleanup = CTrapCleanup::New();
+    if (!trapCleanup)
     {
-    CTrapCleanup* tc=CTrapCleanup::New();
-    if (!tc) return KErrNoMemory;
-    TUint32 id=0;
-    TRAPD(err, id=EnsureL());
-    RDebug::Printf("IFZAP: IAP %d result %d",id,err);
-#ifdef IFZ_SNAP
-    if (!err)
-        {
-        TRAPD(status, AddToInternetL(id));
-        RDebug::Printf("IFZAP: destination %d",status);
-        }
-#endif
-    if (!err && User::CommandLineLength()==6)
-        {
-        TBuf<6> args;
-        User::CommandLine(args);
-        if (args==_L("--test"))
-            {
-            TRAP(err, ProbeL(id));
-            RDebug::Printf("IFZAP: diagnostic result %d",err);
-            }
-        }
-    delete tc;
-    return err;
+        return KErrNoMemory;
     }
+
+    TUint32 accessPointId = 0;
+    TRAPD(error, accessPointId = ensureAccessPointL());
+    RDebug::Printf("IFZAP: IAP %d result %d", accessPointId, error);
+#ifdef IFZ_SNAP
+    if (!error)
+    {
+        TRAPD(destinationError, addToInternetDestinationL(accessPointId));
+        RDebug::Printf("IFZAP: destination %d", destinationError);
+    }
+#endif
+    if (!error && User::CommandLineLength() == 6)
+    {
+        TBuf<6> commandLine;
+        User::CommandLine(commandLine);
+        if (commandLine == _L("--test"))
+        {
+            TRAP(error, testConnectionL(accessPointId));
+            RDebug::Printf("IFZAP: diagnostic result %d", error);
+        }
+    }
+    delete trapCleanup;
+    return error;
+}

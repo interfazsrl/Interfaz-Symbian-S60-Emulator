@@ -7,18 +7,30 @@ from pathlib import Path
 import romimg
 from fiasco import blocks
 
-
 _BASE = 0xF8000000
 _CORE = _BASE + 0x1000
 _EXT = 0xFC000000
-_BOOT = ("ekern.exe", "euser.dll", "efile.exe", "estart.exe", "ewsrv.exe",
-         "eiksrvs.exe", "starter.exe", "startup.exe", "sysap.exe", "menu.exe")
+_BOOT = (
+    "ekern.exe",
+    "euser.dll",
+    "efile.exe",
+    "estart.exe",
+    "ewsrv.exe",
+    "eiksrvs.exe",
+    "starter.exe",
+    "startup.exe",
+    "sysap.exe",
+    "menu.exe",
+)
 
 
 def _read(path, names, limit):
     """Concatenate XIP payloads in virtual order, independent of flash order."""
     chunks = {key: [] for key in names}
-    with Path(path).open("rb") as f, mmap.mmap(f.fileno(), 0, access=mmap.ACCESS_READ) as data:
+    with (
+        Path(path).open("rb") as sourceFile,
+        mmap.mmap(sourceFile.fileno(), 0, access=mmap.ACCESS_READ) as data,
+    ):
         if len(data) < 5 or data[0] != 0xB2:
             raise ValueError("Expected an RM-38 B2 firmware container")
         current = None
@@ -44,13 +56,13 @@ def _read(path, names, limit):
             for loc, size, offset in records:
                 if loc != cursor or not size:
                     raise ValueError(f"Noncontiguous RM-38 partition {name}")
-                cursor += size
+                cursor = cursor + size
                 if skip >= size:
-                    skip -= size
+                    skip = skip - size
                     continue
                 if len(payload) + size - skip > limit:
                     raise ValueError(f"Oversized RM-38 partition {name}")
-                payload.extend(data[offset + skip:offset + size])
+                payload.extend(data[offset + skip : offset + size])
                 skip = 0
             if len(payload) == start or (len(payload) - start) % 0x1000:
                 raise ValueError(f"Incomplete RM-38 XIP segment in {name}")
@@ -61,22 +73,29 @@ def _exceptions(data, base, address):
     offset = address - base
     if not 0 <= offset <= len(data) - 8:
         raise ValueError("Invalid RM-38 exception table address")
-    count, = struct.unpack_from("<I", data, offset)
+    (count,) = struct.unpack_from("<I", data, offset)
     if count > 65535 or offset + 8 + count * 4 > len(data):
         raise ValueError("Invalid RM-38 exception table size")
     entries = struct.unpack_from(f"<{count + 1}I", data, offset + 4)
-    if (entries[0] < base or entries[-1] > base + len(data)
-            or any(a >= b for a, b in zip(entries, entries[1:]))):
+    if (
+        entries[0] < base
+        or entries[-1] > base + len(data)
+        or any(previousEntry >= nextEntry for previousEntry, nextEntry in zip(entries, entries[1:]))
+    ):
         raise ValueError("Invalid RM-38 exception table entries")
     return entries
 
 
-def _check_boot(flat, core_end, product):
+def _checkBoot(flat, coreEnd, product):
     rom = romimg.Rom(flat)
 
     def mapped(address, size):
-        return (_CORE <= address and address + size <= core_end
-                or _EXT <= address and address + size <= _BASE + len(flat))
+        return (
+            _CORE <= address
+            and address + size <= coreEnd
+            or _EXT <= address
+            and address + size <= _BASE + len(flat)
+        )
 
     files = {}
     for entry in rom.walk():
@@ -90,7 +109,10 @@ def _check_boot(flat, core_end, product):
             raise ValueError(f"Missing RM-38 version information in {name}")
         version = rom.bytes(entry["addr"], entry["size"]).decode("utf-16le")
         if product not in version.replace("\\n", "\n").splitlines():
-            label = 'Nokia 3250 (RM-38)' if product == 'RM-38' else product
+            if product == "RM-38":
+                label = "Nokia 3250 (RM-38)"
+            else:
+                label = product
             raise ValueError(f"Expected {label} firmware in {name}")
 
     for name in _BOOT:
@@ -98,54 +120,70 @@ def _check_boot(flat, core_end, product):
         if not entry or not romimg.is_image(rom, entry):
             raise ValueError(f"Missing RM-38 boot image {name}")
         image = rom.image(entry["addr"])
-        uid = romimg.E32_UIDS_DLL if name.endswith(".dll") else romimg.E32_UIDS_EXE
-        if (image["uid1"] != uid or not image["codesize"]
-                or not mapped(image["code"], image["codesize"])):
+        if name.endswith(".dll"):
+            uid = romimg.E32_UIDS_DLL
+        else:
+            uid = romimg.E32_UIDS_EXE
+        if (
+            image["uid1"] != uid
+            or not image["codesize"]
+            or not mapped(image["code"], image["codesize"])
+        ):
             raise ValueError(f"Invalid RM-38 boot image {name}")
 
 
 def _reconstruct(core, language, product):
     body = _read(core, ("MCUSW", "SOS+CORE1"), _EXT - _CORE)
     rom = romimg.Rom(body)
-    if (rom.base != _CORE or rom.hdrsize != 0x200 or rom.comptype
-            or rom.compsize != len(body) or rom.uncompsize != len(body)
-            or not len(body) <= rom.size <= _EXT - _BASE):
+    if (
+        rom.base != _CORE
+        or rom.hdrsize != 0x200
+        or rom.comptype
+        or rom.compsize != len(body)
+        or rom.uncompsize != len(body)
+        or not len(body) <= rom.size <= _EXT - _BASE
+    ):
         raise ValueError("Invalid RM-38 core XIP header or length")
     rom.roots()
     overlay = _read(language, ("SOS+EXT0",), 32 << 20)
     base, size, roots = struct.unpack_from("<III", overlay, 4)
     compressed, actual, search = struct.unpack_from("<III", overlay, 0x30)
-    if (base != _EXT or roots != _EXT + 0x80 or not len(overlay) <= size <= 32 << 20
-            or compressed != len(overlay) or actual != len(overlay)):
+    if (
+        base != _EXT
+        or roots != _EXT + 0x80
+        or not len(overlay) <= size <= 32 << 20
+        or compressed != len(overlay)
+        or actual != len(overlay)
+    ):
         raise ValueError("Invalid RM-38 extension XIP header or length")
     if struct.unpack_from("<QI", overlay, 0x20) != (rom.time, rom.checksum):
         raise ValueError("RM-38 language pack does not match the core build")
 
     # romcompose consumes one search table. Keep the final fencepost only.
-    main_table = _exceptions(body, _CORE, rom.excsearch)
-    ext_table = _exceptions(overlay, _EXT, search)
-    table = main_table[:-1] + ext_table
-    table_at = _CORE + len(body)
-    if table_at + 4 + 4 * len(table) > _EXT:
+    mainTable = _exceptions(body, _CORE, rom.excsearch)
+    extTable = _exceptions(overlay, _EXT, search)
+    table = mainTable[:-1] + extTable
+    tableAt = _CORE + len(body)
+    if tableAt + 4 + 4 * len(table) > _EXT:
         raise ValueError("Insufficient space for the RM-38 exception table")
 
     # Preserve all original pointers, including the native header at F8001000.
     # Only the composer's copy on the prefix page describes the combined view.
     flat = bytearray(_EXT - _BASE + len(overlay))
-    flat[_CORE - _BASE:table_at - _BASE] = body
-    flat[_EXT - _BASE:] = overlay
-    flat[:rom.hdrsize] = body[:rom.hdrsize]
+    flat[_CORE - _BASE : tableAt - _BASE] = body
+    flat[_EXT - _BASE :] = overlay
+    flat[: rom.hdrsize] = body[: rom.hdrsize]
     struct.pack_into("<III", flat, 140, _BASE, len(flat), roots)
-    struct.pack_into("<I", flat, 188, table_at)
+    struct.pack_into("<I", flat, 188, tableAt)
     struct.pack_into("<II", flat, 240, len(flat), len(flat))
-    struct.pack_into(f"<I{len(table)}I", flat, table_at - _BASE, len(table) - 1, *table)
-    _check_boot(flat, table_at, product)
+    struct.pack_into(f"<I{len(table)}I", flat, tableAt - _BASE, len(table) - 1, *table)
+    _checkBoot(flat, tableAt, product)
     return flat
 
 
-def reconstruct(core, language, product='RM-38'):
+def reconstruct(core, language, product="RM-38"):
     """Return a flat, validated XIP bytearray without writing the source files."""
     try:
         return _reconstruct(core, language, product)
-    except (struct.error, IndexError, romimg.RomError, RecursionError) as exc:
-        raise ValueError("Malformed RM-38 firmware structure") from exc
+    except (struct.error, IndexError, romimg.RomError, RecursionError) as errorDetails:
+        raise ValueError("Malformed RM-38 firmware structure") from errorDetails
