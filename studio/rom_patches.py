@@ -77,18 +77,11 @@ class RomPatcherDialog(Tool):
         self.busy = False
         self.data = {}
         self.request = None
-        self.explanation = label(
-            "InstallServer is placed as a verified replacement on the internal C: drive "
-            "and Open4All is applied to a separate ROM variant while the phone is stopped. "
-            "The imported firmware and original ROM stay untouched. No antivirus, quarantine "
-            "or runtime patcher is required.",
-            "saved")
-        self.explanation.setWordWrap(True)
-        self.body.addWidget(self.explanation)
         self.summary = label("Checking the selected phone...", "title")
         self.body.addWidget(self.summary)
         self.detail = label("", "saved")
         self.detail.setWordWrap(True)
+        self.detail.hide()
         self.body.addWidget(self.detail)
         self.grid = self.table(["Patch", "State", "Details"])
         self.refresh_button = button("Refresh", self.refresh)
@@ -118,7 +111,8 @@ class RomPatcherDialog(Tool):
 
     def _show_running(self):
         self.status.setText("Running")
-        self.detail.setText("Stop the phone to apply or restore offline patches.")
+        self.detail.setText("")
+        self.detail.hide()
         self.summary.setText(self.host.phone.display_name)
         self.grid.clear()
         self._sync_buttons()
@@ -135,6 +129,8 @@ class RomPatcherDialog(Tool):
         request = self.request = self._request(operation)
         self.busy = True
         self.status.setText(message)
+        self.detail.setText("")
+        self.detail.hide()
         self._sync_buttons()
         job = self.job = PatchJob(self, request)
         job.finished.connect(self._finished)
@@ -164,6 +160,7 @@ class RomPatcherDialog(Tool):
         if job.error:
             self.status.setText("Unavailable")
             self.detail.setText(job.error)
+            self.detail.show()
             self.grid.clear()
         elif job.result is not None:
             self._render(job.result)
@@ -201,12 +198,13 @@ class RomPatcherDialog(Tool):
         if not data.get("eligible"):
             self.status.setText("Unsupported")
             self.detail.setText(data.get("reason") or "This profile is not supported.")
+            self.detail.show()
             return
         applied = bool(data.get("applied"))
         if applied:
             self.status.setText("Applied")
-            self.detail.setText("InstallServer is active on C: and the patched ROM variant is selected. "
-                                "The imported firmware is unchanged. Restore original ROM switches both back.")
+            self.detail.setText("")
+            self.detail.hide()
             rows = data.get("patches") or [
                 {"name": data.get("installserver", "InstallServer"), "state": "Applied", "detail": ""},
                 {"name": data.get("open4all", "Open4All"), "state": "Applied", "detail": ""},
@@ -214,14 +212,15 @@ class RomPatcherDialog(Tool):
         elif data.get("needs_build"):
             self.status.setText("Not ready")
             self.detail.setText(data.get("reason") or "Start the phone once to build the original ROM.")
+            self.detail.show()
             rows = [
                 {"name": data.get("installserver", "InstallServer"), "state": "Not applied", "detail": ""},
                 {"name": data.get("open4all", "Open4All"), "state": "Not applied", "detail": ""},
             ]
         else:
             self.status.setText("Not applied")
-            self.detail.setText("The original ROM is active. Apply builds a separate patched variant; "
-                                "no antivirus or quarantine step is needed.")
+            self.detail.setText("")
+            self.detail.hide()
             rows = [
                 {"name": data.get("installserver", "InstallServer"), "state": "Ready", "detail": "Waits for Apply"},
                 {"name": data.get("open4all", "Open4All"), "state": "Ready", "detail": "Waits for Apply"},

@@ -77,12 +77,15 @@ class OfflinePatchUiTests(TestCase):
 
     def test_not_applied_and_running_states_disable_changes(self):
         dialog = self.dialog()
+        self.assertFalse(hasattr(dialog, "explanation"))
         dialog._render({"eligible": True, "applied": False, "needs_build": False,
                         "edition": "S60 3rd FP2", "platform": "s60v3",
                         "installserver": INSTALLSERVER_ASSETS["sym93_94"]["label"], "open4all": OPEN4ALL["name"]})
         self.assertTrue(dialog.apply_button.isEnabled())
         self.assertFalse(dialog.restore_button.isEnabled())
         self.assertEqual(dialog.grid.topLevelItem(0).text(1), "Ready")
+        self.assertEqual(dialog.detail.text(), "")
+        self.assertTrue(dialog.detail.isHidden())
         dialog.worker = object()
         dialog._sync_buttons()
         self.assertFalse(dialog.apply_button.isEnabled())
