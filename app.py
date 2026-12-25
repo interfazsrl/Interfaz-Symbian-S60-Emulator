@@ -178,10 +178,11 @@ class Studio(QMainWindow):
         self.recorder_action=self.menu.addAction('Session Recorder',self.open_recorder)
         self.debugger=self.menu.addAction('Live Debugger',lambda:self.workspace.tool('debugger'))
         self.inspector=self.menu.addAction('Network Inspector',lambda:self.workspace.tool('inspector'))
+        self.rom_patches=self.menu.addAction('Offline ROM patches',lambda:self.workspace.tool('rompatcher'))
         for section in ((self.rom,),('Files',self.explorer,self.package,self.rom_folder),
                         (self.ram,),('Controls',self.rotate_right,self.rotate_left,self.reset_rotation,fit,self.screen_lock,keymap),
                         (self.skin,),('Hardware',self.internet,self.operator_action,self.bluetooth,self.bt_files,self.camera,self.auto_camera),
-                        (self.profiler,),(self.recorder_action,),('Developer Options',self.debugger,self.inspector,self.log_action)):
+                        (self.profiler,),(self.recorder_action,),('Developer Options',self.debugger,self.inspector,self.log_action,self.rom_patches)):
             self.menu.section(*section)
         self.start=button('Start',self.activate,'primary');self.start.setMinimumWidth(94)
         self.camera_stop=button('Stop camera',self.stop_camera,'primary')

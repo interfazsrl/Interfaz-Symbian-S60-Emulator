@@ -137,7 +137,7 @@ def main():
             shutil.copyfile(package, destination / package.name)
         env = dict(os.environ, QT_QPA_PLATFORM="offscreen")
         test = ("import app, pycdlib, paramiko, setup_engine, studio.camera, studio.help_dialog;"
-                "import studio.developer, studio.phone_files, studio.package_dialog, studio.recorder, studio.updates;"
+                "import studio.developer, studio.phone_files, studio.package_dialog, studio.recorder, studio.updates, studio.rom_patches;"
                 "from vendor.qembian.tools import fiasco;"
                 "assert studio.camera.QCamera is not None;"
                 "a=app.QApplication([]);w=app.Studio();"

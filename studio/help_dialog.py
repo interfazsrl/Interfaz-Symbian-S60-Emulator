@@ -98,6 +98,7 @@ TOPICS = (
         ('Live Debugger', 'Under Developer Options, inspect serial messages or read CPU registers. Pause on panic stops the phone after a new thread panic is reported. Freeze log only holds the displayed messages.'),
         ('Network Inspector', 'Open the inspector to collect virtual SIM endpoints and traffic counts for this phone. Close it to stop collection.'),
         ('Compare phones', 'Open View > Live stats or View > Network monitor to compare all open phones.'),
+        ('Offline ROM patches', 'Stop an S60 3rd Edition or S60 5th Edition phone. Under Developer Options, open Offline ROM patches and choose Apply offline patches. The verified InstallServer replacement is placed on C: and Open4All is built into a separate ROM variant without antivirus, quarantine or a runtime patcher. Restore original ROM switches both back without changing imported firmware.'),
     )),
     ('Resources', 'Control phone resources', (
         ('Choose a profile', 'Open Resources. Original restores the default performance settings. Performance raises CPU priority '

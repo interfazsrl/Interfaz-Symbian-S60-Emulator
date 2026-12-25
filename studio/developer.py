@@ -492,4 +492,7 @@ class Overview(Tool):
 def create_tool(key, host):
     if key in ('network', 'stats'):
         return Overview(host, key == 'network')
+    if key == 'rompatcher':
+        from .rom_patches import RomPatcherDialog
+        return RomPatcherDialog(host)
     return {'profiler': Profiler, 'debugger': Debugger, 'inspector': Inspector}[key](host)

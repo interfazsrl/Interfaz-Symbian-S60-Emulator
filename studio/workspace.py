@@ -88,7 +88,7 @@ class Workspace:
         self.keys = load_map(self.settings, phone, self.default_keys)
         if not self.host.auxiliary:
             self.settings.setValue('lastPhone', phone.id)
-        for key in ('profiler', 'debugger', 'inspector'):
+        for key in ('profiler', 'debugger', 'inspector', 'rompatcher'):
             if key in self.dialogs:
                 self.dialogs[key].close()
 
