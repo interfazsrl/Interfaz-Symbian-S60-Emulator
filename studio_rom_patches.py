@@ -256,7 +256,7 @@ def _readAssetBytes(key):
         if path.is_file():
             data = path.read_bytes()
     if data is None:
-        raise FileNotFoundError("Private InstallServer asset is missing: " + asset["file"])
+        raise FileNotFoundError("InstallServer asset is not included in this copy: " + asset["file"])
     if len(data) != asset["size"] or sha256(data).hexdigest() != asset["sha256"]:
         raise ValueError("InstallServer asset failed its pinned integrity check: " + asset["file"])
     return data
@@ -510,14 +510,23 @@ def _readStatus(deviceProfile, instanceState, instanceDirectory, requestedEditio
     }
     try:
         edition = _editionFor(deviceProfile, requestedEdition)
-        assetKey, asset = _installServerAsset(deviceProfile)
-        _readAssetBytes(assetKey)
     except UnsupportedFirmware as error:
         result["reason"] = str(error)
         return result
-    except (OSError, ValueError) as error:
-        result["reason"] = str(error)
-        return result
+    assetKey = None
+    asset = {"label": "InstallServer"}
+    installServerAvailable = False
+    installServerReason = ""
+    try:
+        assetKey, asset = _installServerAsset(deviceProfile)
+    except UnsupportedFirmware as error:
+        installServerReason = str(error)
+    if assetKey is not None:
+        try:
+            _readAssetBytes(assetKey)
+            installServerAvailable = True
+        except (OSError, ValueError) as error:
+            installServerReason = str(error)
     rule = EDITION_RULES[edition]
     result.update(
         {
@@ -526,6 +535,8 @@ def _readStatus(deviceProfile, instanceState, instanceDirectory, requestedEditio
             "edition": edition,
             "installserver": asset["label"],
             "installserver_asset": assetKey,
+            "installserver_available": installServerAvailable,
+            "installserver_reason": installServerReason,
             "open4all": OPEN4ALL["name"],
         }
     )
@@ -538,7 +549,7 @@ def _readStatus(deviceProfile, instanceState, instanceDirectory, requestedEditio
         result["patches"] = state.get("patch_details", [])
         result["image"] = state.get("image", {})
         result["reason"] = "Applied to a separate ROM variant. Start the phone to use it."
-    elif not base.is_file() or not systemDriveImage.is_file():
+    elif not base.is_file() or (installServerAvailable and not systemDriveImage.is_file()):
         result["needs_build"] = True
         result["reason"] = (
             "Start the phone once to build its original ROM and internal drive "
@@ -549,6 +560,32 @@ def _readStatus(deviceProfile, instanceState, instanceDirectory, requestedEditio
     return result
 
 
+def _patchDetails(asset, installInfo, open4allName, open4allMatched, assetReason):
+    if isinstance(installInfo, dict):
+        installServerRow = {
+            "name": asset["label"],
+            "state": "Applied",
+            "detail": "Verified replacement on C:\\sys\\bin\\installserver.exe",
+        }
+    else:
+        detail = assetReason
+        if not detail:
+            detail = "Not included in this copy."
+        installServerRow = {
+            "name": asset["label"],
+            "state": "Unavailable",
+            "detail": detail,
+        }
+    return [
+        installServerRow,
+        {
+            "name": open4allName,
+            "state": "Applied",
+            "detail": "%d byte edits verified against the stock module" % open4allMatched,
+        },
+    ]
+
+
 def _apply(data, device, instance, instanceState, deviceProfile, instanceDirectory):
     _isStopped(instanceDirectory, instanceState, instance)
     if instanceState.get("rom_variant") not in ("", VARIANT):
@@ -557,14 +594,51 @@ def _apply(data, device, instance, instanceState, deviceProfile, instanceDirecto
         )
     requested = data.get("edition")
     edition = _editionFor(deviceProfile, requested)
-    assetKey, asset = _installServerAsset(deviceProfile)
-    payload = _readAssetBytes(assetKey)
-    _requireMtools()
-    _systemDriveImage(instanceDirectory)
+    assetKey = None
+    asset = {"label": "InstallServer"}
+    payload = None
+    assetReason = ""
+    try:
+        assetKey, asset = _installServerAsset(deviceProfile)
+    except UnsupportedFirmware as error:
+        assetReason = str(error)
+    if assetKey is not None:
+        try:
+            payload = _readAssetBytes(assetKey)
+        except FileNotFoundError as error:
+            assetReason = str(error)
+    if payload is not None:
+        _requireMtools()
+        _systemDriveImage(instanceDirectory)
     if instanceState.get("rom_variant") == VARIANT and _variantDefinition(device, deviceProfile):
         status = _readStatus(deviceProfile, instanceState, instanceDirectory, edition)
         if status.get("variant_built"):
-            return status
+            state = _readState(instanceDirectory)
+            if payload is not None and not isinstance(state.get("installserver_install"), dict):
+                installInfo = _installBinary(instanceDirectory, payload)
+                state.update(
+                    {
+                        "schema": 2,
+                        "installserver": asset["label"],
+                        "installserver_asset": assetKey,
+                        "installserver_install": installInfo,
+                        "installserver_available": True,
+                        "installserver_reason": "",
+                        "patch_details": _patchDetails(
+                            asset,
+                            installInfo,
+                            state.get("open4all", OPEN4ALL["name"]),
+                            int(state.get("open4all_matched", 0)),
+                            "",
+                        ),
+                    }
+                )
+                try:
+                    _writeJsonAtomically(instanceDirectory / STATE_FILE, state)
+                except Exception:
+                    _restoreBinary(instanceDirectory, installInfo)
+                    raise
+            return _readStatus(deviceProfile, instanceState, instanceDirectory, edition)
     paths = device.paths(deviceProfile)
     coreFlat = Path(paths["core_flat"])
     coreJson = Path(paths["core_json"])
@@ -598,26 +672,21 @@ def _apply(data, device, instance, instanceState, deviceProfile, instanceDirecto
     imagePath = Path(image)
     if not imagePath.is_file() or imagePath.stat().st_size <= 0:
         raise RuntimeError("The patched ROM image was not produced.")
-    installInfo = _installBinary(instanceDirectory, payload)
-    details = [
-        {
-            "name": asset["label"],
-            "state": "Applied",
-            "detail": "Verified replacement on C:\\sys\\bin\\installserver.exe",
-        },
-        {
-            "name": plan["open4all"],
-            "state": "Applied",
-            "detail": "%d byte edits verified against the stock module" % plan["open4all_matched"],
-        },
-    ]
+    installInfo = None
+    if payload is not None:
+        installInfo = _installBinary(instanceDirectory, payload)
+    details = _patchDetails(
+        asset, installInfo, plan["open4all"], plan["open4all_matched"], assetReason
+    )
     state = {
-        "schema": 1,
+        "schema": 2,
         "applied": True,
         "edition": edition,
         "platform": plan["platform"],
         "installserver": asset["label"],
         "installserver_asset": assetKey,
+        "installserver_available": payload is not None,
+        "installserver_reason": assetReason,
         "installserver_install": installInfo,
         "open4all": plan["open4all"],
         "open4all_matched": plan["open4all_matched"],
@@ -634,7 +703,8 @@ def _apply(data, device, instance, instanceState, deviceProfile, instanceDirecto
     try:
         instance.write(instanceState)
     except Exception:
-        _restoreBinary(instanceDirectory, installInfo)
+        if installInfo is not None:
+            _restoreBinary(instanceDirectory, installInfo)
         state["applied"] = False
         _writeJsonAtomically(instanceDirectory / STATE_FILE, state)
         raise
@@ -651,9 +721,10 @@ def _restore(instance, instanceState, instanceDirectory):
             instance.profile(instanceState), instanceState, instanceDirectory, state.get("edition")
         )
     installed = state.get("installserver_install")
-    if not isinstance(installed, dict):
+    if isinstance(installed, dict):
+        _restoreBinary(instanceDirectory, installed)
+    elif "installserver_install" not in state or state.get("schema", 1) < 2:
         raise RuntimeError("InstallServer backup metadata is missing; C: was left unchanged.")
-    _restoreBinary(instanceDirectory, installed)
     instanceState["rom_variant"] = ""
     instance.write(instanceState)
     state["applied"] = False

@@ -219,8 +219,20 @@ class RomPatcherDialog(Tool):
         elif data.get("needs_build"):
             self.applyButton.setToolTip(data.get("reason", "Start the phone once first."))
         else:
-            self.applyButton.setToolTip("Apply both patches to a separate ROM variant.")
+            if data.get("installserver_available", True):
+                self.applyButton.setToolTip("Apply both patches to a separate ROM variant.")
+            else:
+                self.applyButton.setToolTip(
+                    "Apply Open4All only. InstallServer is not included in this copy."
+                )
             self.restoreButton.setToolTip("Switch the selected phone back to its original ROM.")
+        if eligible and not applied and not data.get("needs_build"):
+            if data.get("installserver_available", True):
+                self.applyButton.setText("Apply offline patches")
+            else:
+                self.applyButton.setText("Apply Open4All")
+        else:
+            self.applyButton.setText("Apply offline patches")
 
     def _render(self, data):
         self.data = data
@@ -260,24 +272,36 @@ class RomPatcherDialog(Tool):
                 reason = "Start the phone once to build the original ROM."
             self.detail.setText(reason)
             self.detail.show()
+            installServerRow = {
+                "name": data.get("installserver", "InstallServer"),
+                "state": "Not applied",
+                "detail": "",
+            }
+            if not data.get("installserver_available", True):
+                installServerRow["state"] = "Unavailable"
+                installServerRow["detail"] = data.get("installserver_reason", "")
             rows = [
-                {
-                    "name": data.get("installserver", "InstallServer"),
-                    "state": "Not applied",
-                    "detail": "",
-                },
+                installServerRow,
                 {"name": data.get("open4all", "Open4All"), "state": "Not applied", "detail": ""},
             ]
         else:
             self.status.setText("Not applied")
             self.detail.setText("")
             self.detail.hide()
-            rows = [
-                {
+            if data.get("installserver_available", True):
+                installServerRow = {
                     "name": data.get("installserver", "InstallServer"),
                     "state": "Ready",
                     "detail": "Waits for Apply",
-                },
+                }
+            else:
+                installServerRow = {
+                    "name": data.get("installserver", "InstallServer"),
+                    "state": "Unavailable",
+                    "detail": data.get("installserver_reason", "Not included in this copy."),
+                }
+            rows = [
+                installServerRow,
                 {
                     "name": data.get("open4all", "Open4All"),
                     "state": "Ready",

@@ -187,6 +187,52 @@ class OfflinePatchUiTests(TestCase):
         self.assertEqual(dialog.status.text(), "Unsupported")
         self.assertFalse(dialog.applyButton.isEnabled())
 
+    def testOpen4allIsAvailableWithoutInstallServerAsset(self):
+        dialog = romPatches.RomPatcherDialog(self.window)
+        dialog._render(
+            {
+                "eligible": True,
+                "applied": False,
+                "needs_build": False,
+                "edition": "S60 3rd FP1",
+                "platform": "s60v3",
+                "installserver": INSTALLSERVER_ASSETS["sym92"]["label"],
+                "installserver_available": False,
+                "installserver_reason": "InstallServer asset is not included in this copy: installserver-sym92.exe",
+                "open4all": OPEN4ALL["name"],
+            }
+        )
+        self.assertEqual(dialog.status.text(), "Not applied")
+        self.assertTrue(dialog.applyButton.isEnabled())
+        self.assertEqual(dialog.applyButton.text(), "Apply Open4All")
+        self.assertIn("Open4All only", dialog.applyButton.toolTip())
+        self.assertEqual(dialog.grid.topLevelItemCount(), 2)
+        self.assertEqual(dialog.grid.topLevelItem(0).text(1), "Unavailable")
+        self.assertEqual(dialog.grid.topLevelItem(1).text(1), "Ready")
+        dialog._render(
+            {
+                "eligible": True,
+                "applied": True,
+                "needs_build": False,
+                "edition": "S60 3rd FP1",
+                "platform": "s60v3",
+                "installserver_available": False,
+                "patches": [
+                    {
+                        "name": INSTALLSERVER_ASSETS["sym92"]["label"],
+                        "state": "Unavailable",
+                        "detail": "Not included in this copy.",
+                    },
+                    {"name": OPEN4ALL["name"], "state": "Applied", "detail": "1"},
+                ],
+            }
+        )
+        self.assertEqual(dialog.status.text(), "Applied")
+        self.assertFalse(dialog.applyButton.isEnabled())
+        self.assertTrue(dialog.restoreButton.isEnabled())
+        self.assertEqual(dialog.grid.topLevelItem(0).text(1), "Unavailable")
+        self.assertEqual(dialog.grid.topLevelItem(1).text(1), "Applied")
+
     def testPlatformMatrixIsExplicit(self):
         self.assertEqual(set(EDITION_RULES), {"S60 3rd", "S60 3rd FP1", "S60 3rd FP2", "S60 5th"})
         platformByEdition = {}
