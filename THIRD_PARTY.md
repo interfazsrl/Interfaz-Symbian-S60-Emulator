@@ -32,7 +32,8 @@ published with RomPatcher+ 2.6 by Marco Bellino (Il.Socio) and contributors
 under GPL 3.0. The rule text is embedded in studio_rom_patches.py; no
 RomPatcher executable or driver is bundled. Model-specific InstallServer
 replacement binaries are supplied privately by the project owner in
-.local/rompatcher, checked against pinned SHA-256 digests before use, and are
-not part of the source tree or release package. See
+.local/rompatcher for source builds. The Windows release packaging copies
+them to assets/rompatcher, and the engine bundle checks them against pinned
+SHA-256 digests before use. They are not part of the Git source tree. See
 [GPL 3.0](docs/licenses/GPL-3.0.txt) and the RomPatcher+ source distribution
 for the corresponding source.

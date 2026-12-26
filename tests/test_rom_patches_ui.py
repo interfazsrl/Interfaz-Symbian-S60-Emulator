@@ -80,6 +80,22 @@ class OfflinePatchUiTests(TestCase):
             self.assertEqual(archive.namelist(), ["__main__.py"])
             self.assertIn(b"planPatches", archive.read("__main__.py"))
 
+    def testBundlePrefersAssetsIncludedInTheRelease(self):
+        release = self.root / "release"
+        assets = release / "assets" / "rompatcher"
+        assets.mkdir(parents=True)
+        (release / "studio_rom_patches.py").write_bytes(
+            (Path(__file__).resolve().parents[1] / "studio_rom_patches.py").read_bytes()
+        )
+        (assets / "installserver-sym92.exe").write_bytes(b"packaged asset")
+        with patch.object(romPatches, "ROOT", release), patch.object(romPatches, "DATA", release / ".local"):
+            romPatches._bundle.cache_clear()
+            self.assertEqual(romPatches.assetDirectory(), assets)
+            with zipfile.ZipFile(BytesIO(romPatches._bundle())) as archive:
+                self.assertEqual(archive.namelist(), ["__main__.py", "data/installserver-sym92.exe"])
+                self.assertEqual(archive.read("data/installserver-sym92.exe"), b"packaged asset")
+        romPatches._bundle.cache_clear()
+
     def testInvokeIgnoresEngineBuildLogBeforeResult(self):
         connection = MagicMock()
         inputStream = MagicMock()

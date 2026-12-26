@@ -1,4 +1,4 @@
-"""Build the portable Windows frontend from tracked files and pinned dependencies."""
+"""Build the portable Windows frontend from tracked files, patcher assets and pinned dependencies."""
 
 import argparse
 import os
@@ -104,6 +104,21 @@ def frontend(out):
     )
 
 
+def patcherAssets(out):
+    """Include the owner-supplied InstallServer payloads in the release, never in git."""
+    catalog = runpy.run_path(str(ROOT / "studio_rom_patches.py"))["INSTALLSERVER_ASSETS"]
+    sourceFolder = ROOT / ".local" / "rompatcher"
+    destination = out / "assets" / "rompatcher"
+    destination.mkdir(parents=True, exist_ok=True)
+    for asset in catalog.values():
+        source = sourceFolder / asset["file"]
+        if source.is_symlink() or not source.is_file():
+            raise FileNotFoundError(source)
+        if source.stat().st_size != asset["size"] or digest(source) != asset["sha256"]:
+            raise ValueError("Invalid private InstallServer asset: " + asset["file"])
+        shutil.copyfile(source, destination / asset["file"])
+
+
 def runtime(out, cache):
     runtimeDir = out / "runtime"
     archive = cache / f"python-{PYTHON}-embed-amd64.zip"
@@ -189,6 +204,7 @@ def main():
         folder = Path(temporaryPath) / NAME
         folder.mkdir()
         frontend(folder)
+        patcherAssets(folder)
         runtime(folder, cache)
         sys.path.insert(0, str(ROOT))
         from setup_engine import graphicsPackages
@@ -240,6 +256,14 @@ developerActions = []
 for button in developerButtons:
     developerActions.append(button.defaultAction())
 assert window.romPatches in developerActions
+
+from io import BytesIO
+from zipfile import ZipFile
+
+bundle = studio.rom_patches._bundle()
+with ZipFile(BytesIO(bundle)) as archive:
+    for fileName in ("installserver-sym91.exe", "installserver-sym92.exe", "installserver-sym93-94.exe", "installserver-3250.exe"):
+        assert "data/" + fileName in archive.namelist(), fileName
 
 mediaPhoneIndex = next(index for index, phone in enumerate(app.PHONES) if phone.code == "RM-320")
 window.list.setCurrentRow(mediaPhoneIndex)

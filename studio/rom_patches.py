@@ -24,13 +24,20 @@ def supportsOfflinePatches(phone):
     return phone.edition in EDITION_RULES and baseEngine in INSTALLSERVER_MODELS
 
 
+def assetDirectory():
+    packaged = ROOT / "assets" / "rompatcher"
+    if packaged.is_dir():
+        return packaged
+    return DATA / "rompatcher"
+
+
 @lru_cache(maxsize=1)
 def _bundle():
     content = BytesIO()
     with zipfile.ZipFile(content, "w", compression=zipfile.ZIP_DEFLATED) as archive:
         archive.write(ROOT / "studio_rom_patches.py", "__main__.py")
         for asset in INSTALLSERVER_ASSETS.values():
-            path = DATA / "rompatcher" / asset["file"]
+            path = assetDirectory() / asset["file"]
             if path.is_file() and not path.is_symlink():
                 archive.write(path, "data/" + asset["file"])
     return content.getvalue()
