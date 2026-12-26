@@ -95,7 +95,7 @@ class RomPatcherDialog(Tool):
         self.busy = False
         self.data = {}
         self.request = None
-        self.summary = label("Checking the selected phone...", "title")
+        self.summary = label(host.phone.edition)
         self.body.addWidget(self.summary)
         self.detail = label("", "saved")
         self.detail.setWordWrap(True)
@@ -132,7 +132,7 @@ class RomPatcherDialog(Tool):
         self.status.setText("Running")
         self.detail.setText("")
         self.detail.hide()
-        self.summary.setText(self.host.phone.displayName)
+        self.summary.setText(self.host.phone.edition)
         self.grid.clear()
         self._syncButtons()
 
@@ -221,7 +221,7 @@ class RomPatcherDialog(Tool):
         edition = data.get("edition")
         if not edition:
             edition = phone.edition
-        self.summary.setText(phone.displayName + "  /  " + edition)
+        self.summary.setText(edition)
         self.grid.clear()
         if not data.get("eligible"):
             self.status.setText("Unsupported")

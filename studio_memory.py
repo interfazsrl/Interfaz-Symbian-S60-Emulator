@@ -1,6 +1,6 @@
 """Per-phone board memory for the next Qembian cold boot.
 
-Only the constants are used by the desktop UI. The bridge calls configure()
+The desktop UI shares the board limits. The bridge calls configure()
 in the guest after stopping the phone. Qembian uses the same board.ram_mb
 for the QEMU machine, shared memory backend and guest bootstrap.
 """
@@ -37,6 +37,19 @@ DEFAULT_MB = {
 MAX_MB = 1024
 
 
+def maximumPhoneMb(model):
+    boardId = model.partition("@")[0]
+    # RM-320 boots at 896 MiB on both 20.0.016 and 35.0.001. At 960 and
+    # 1024 MiB, critical startup applications fail before reaching standby.
+    if boardId == "nokia-n95-8gb-rm320":
+        return 896
+    # RM-55 11.0.034 reaches the phone UI at 256 MiB. The font and bitmap
+    # server fails at 512, 896 and 1024 MiB, before the startup service runs.
+    if boardId == "nokia-n93-rm55":
+        return 256
+    return MAX_MB
+
+
 def _checkSpace(megabytes):
     try:
         free = shutil.disk_usage("/dev/shm").free
@@ -65,8 +78,9 @@ def configure(name, model, megabytes):
     if boardId not in DEFAULT_MB or (separator and (not profile or boardId in _FIXED_MB)):
         raise ValueError("Unknown phone memory profile.")
     default = DEFAULT_MB[boardId]
-    if type(megabytes) is not int or (megabytes != 0 and not default <= megabytes <= MAX_MB):
-        raise ValueError(f"Choose Default RAM or a whole number from {default} to {MAX_MB} MiB.")
+    maximum = maximumPhoneMb(boardId)
+    if type(megabytes) is not int or (megabytes != 0 and not default <= megabytes <= maximum):
+        raise ValueError(f"Choose Default RAM or a whole number from {default} to {maximum} MiB.")
     if model in _FIXED_MB:
         if megabytes:
             raise ValueError("This phone has fixed RAM.")

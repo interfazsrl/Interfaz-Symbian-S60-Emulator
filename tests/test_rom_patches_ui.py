@@ -68,7 +68,7 @@ class OfflinePatchUiTests(TestCase):
             dialog = workspace.dialogs["rompatcher"]
             self.assertIsInstance(dialog, romPatches.RomPatcherDialog)
             self.assertIs(dialog.worker, worker)
-            self.assertEqual(dialog.summary.text(), self.window.phone.displayName)
+            self.assertEqual(dialog.summary.text(), self.window.phone.edition)
             self.assertEqual(dialog.status.text(), "Running")
             self.assertTrue(dialog.close())
             self.assertIsNone(dialog.worker)
@@ -102,7 +102,13 @@ class OfflinePatchUiTests(TestCase):
         inputStream.channel.shutdown_write.assert_called_once_with()
 
     def testAppliedDisplayAndRestoreEnablement(self):
+        phoneIndex = next(
+            index for index, phone in enumerate(devices.PHONES) if phone.code == "RM-346"
+        )
+        self.window.choose(phoneIndex)
         dialog = romPatches.RomPatcherDialog(self.window)
+        self.assertEqual(dialog.head.itemAt(0).widget().text(), self.window.phone.displayName)
+        self.assertEqual(dialog.summary.text(), "S60 3rd FP1")
         dialog._render(
             {
                 "eligible": True,
@@ -123,6 +129,7 @@ class OfflinePatchUiTests(TestCase):
             }
         )
         self.assertEqual(dialog.status.text(), "Applied")
+        self.assertEqual(dialog.summary.text(), "S60 3rd FP1")
         self.assertFalse(dialog.applyButton.isEnabled())
         self.assertTrue(dialog.restoreButton.isEnabled())
         self.assertEqual(dialog.grid.topLevelItemCount(), 2)

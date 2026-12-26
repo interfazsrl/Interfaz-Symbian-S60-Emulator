@@ -128,10 +128,11 @@ class ResourcesDialog(QDialog):
             layout.addWidget(label(f"Phone RAM   /   {default} MB (fixed)", "saved"))
         else:
             layout.addWidget(label("PHONE RAM", "kicker"))
-            self.board = Allocation(self, default, default, memory.MAX_MB, 2, self.initial[0])
+            maximum = memory.maximumPhoneMb(phone.engine)
+            self.board = Allocation(self, default, default, maximum, 2, self.initial[0])
             self.board.amount.setAccessibleName("Phone RAM in megabytes")
             layout.addLayout(self.board)
-            note(layout, f"{default}–{memory.MAX_MB} MB · Next phone start")
+            note(layout, f"{default}–{maximum} MB · Next phone start")
         layout.addWidget(panel("rule"))
         layout.addWidget(label("ENGINE RAM   /   ALL PHONES", "kicker"))
         limit = memory.engineLimit()

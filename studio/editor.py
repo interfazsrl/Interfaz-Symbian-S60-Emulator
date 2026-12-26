@@ -192,7 +192,7 @@ class Editor(QFrame):
         footer.addWidget(self.saved, 0, 0, 1, 2)
         self.loadButton = button("Load", self.openFile)
         self.exportButton = button("Export", self.export)
-        self.resetButton = button("Reset", self.reset)
+        self.resetButton = button("Restore default", self.reset)
         self.resetButton.setToolTip("Restore the original photo, size and regions for this view")
         self.saveButton = button("Save", self.saveNow, "primary")
         self.saveButton.setToolTip("Save the current skin on this PC (Ctrl+S)")
@@ -370,8 +370,8 @@ class Editor(QFrame):
             self.tool("rect")
         self.previewChanged.emit()
 
-    def default(self):
-        pair = defaultPhoto(self.model, self.view)
+    def default(self, *, bundledOnly=False):
+        pair = defaultPhoto(self.model, self.view, bundledOnly=bundledOnly)
         if pair:
             self.load(*readPhoto(*pair))
         else:
@@ -536,7 +536,7 @@ class Editor(QFrame):
         if not self.confirm():
             return
         try:
-            self.default()
+            self.default(bundledOnly=True)
         except (ValueError, OSError) as errorDetails:
             self.warn(errorDetails)
             return

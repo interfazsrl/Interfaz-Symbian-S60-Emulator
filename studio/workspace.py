@@ -27,17 +27,16 @@ from .shortcuts import KeyboardDialog, defaults, loadMap
 
 NOTES = """### What's new
 
-- Fixed keypad unlocking on Nokia E71. Press **Unlock** followed by **Fn** (F5, then F1 by default). You can reassign Fn in **Controls > Keyboard mapping**.
-- Fixed clipped folder names when creating or renaming folders in file dialogs.
-- Fixed silent MIDI previews in **Profiles > General > Personalise > Ringing tone** on S60 1st Edition. Stop scrolling to hear the selected ringtone. Tested on N-Gage QD and Nokia 3650.
-- Improved virtual operator name display on Nokia N70 and 6630.
-- **Developer Options > Offline ROM patches** is available on supported S60 3rd and 5th Edition profiles. The separate model-specific files are not included.
+- Fixed blank screens and startup failures caused by oversized phone RAM on the Nokia N93 and N95 8GB. Settings above 256 MB on the N93 or 896 MB on the N95 8GB now fall back to the phone default. Engine RAM stays unchanged.
+- **Files > Delete virtual phone** permanently removes the selected firmware instance and its data after confirmation. The model, skins and original firmware files stay available.
+- **Skin > Restore default** reapplies the original artwork and key regions for the current view.
+- **View > Full screen** shows the phone on a black background. Click **Exit full screen** in the top left to return.
+- **Offline ROM patches** shows the phone name once, with the S60 edition below it.
+- **Startup Report** detects the active phone and shows the RAM used at startup. Run `docs/support/Startup report.cmd` with the emulator open.
 
 ### Install or update
 
-**Already on 0.3.2?** Download the refreshed ZIP and follow the manual update steps below. The update checker only offers newer version numbers.
-
-**From 0.3.1** — Stop the phone and choose **Help > Check for updates**. Your existing engine and phone data are kept.
+**Update** — Stop all phones, close extra windows and choose **Help > Check for updates**. Your existing engine and phone data are kept.
 
 **New installation** — Extract the full Windows ZIP and run **Setup Engine.cmd**. ROMs are not included. Use **Import ROM** with the matching Nokia Phoenix firmware files.
 
@@ -64,6 +63,17 @@ class Workspace:
         edit.addAction("Settings", self.preferences)
         edit.addAction("Manage projects", self.manage)
         view = bar.addMenu("View")
+        self.fullScreen = view.addAction("Full screen", self.enterFullScreen)
+        self.exitButton = button("Exit full screen", self.exitFullScreen)
+        self.exitButton.setParent(host.face)
+        self.exitButton.setStyleSheet(
+            "QPushButton { background: #191919; color: #f5f5f5; border: 1px solid #474747; "
+            "border-radius: 6px; padding: 6px 12px; }"
+            "QPushButton:hover { background: #303030; }"
+        )
+        self.exitButton.move(14, 14)
+        self.exitButton.hide()
+        view.addSeparator()
         self.toggles = {}
         for name, widgets in [
             ("Sidebar", (host.side,)),
@@ -109,6 +119,58 @@ class Workspace:
         helpMenu.addAction("Check for updates", self.checkUpdates)
         helpMenu.addSeparator()
         host.about = helpMenu.addAction("About", host.showAbout)
+
+    def enterFullScreen(self):
+        host = self.host
+        if host.face.fullScreen:
+            return
+        host.release()
+        host.menu.dismiss()
+        self.previousGeometry = host.saveGeometry()
+        self.previousSplitter = host.splitter.saveState()
+        self.previousMinimum = host.minimumSize()
+        self.wasEditing = host.editing
+        if self.wasEditing:
+            self.editorView = (host.phone, host.view.currentText(), host.face.target)
+            self.editorZoom = host.face.zoom
+            self.editorPan = host.face.pan
+            self.editorPoints = list(host.face.drawing)
+            host.skin.setChecked(False)
+        panels = (host.menuBar(), host.side, host.header, host.footer)
+        self.visiblePanels = [panel for panel in panels if not panel.isHidden()]
+        for panel in self.visiblePanels:
+            panel.hide()
+        host.face.fullScreen = True
+        host.setMinimumSize(host.face.minimumSize())
+        host.showFullScreen()
+        self.exitButton.adjustSize()
+        self.exitButton.show()
+        self.exitButton.raise_()
+        host.face.update()
+        host.face.setFocus()
+
+    def exitFullScreen(self):
+        host = self.host
+        if not host.face.fullScreen:
+            return
+        host.release()
+        self.exitButton.hide()
+        host.face.fullScreen = False
+        host.setMinimumSize(self.previousMinimum)
+        host.restoreGeometry(self.previousGeometry)
+        for panel in self.visiblePanels:
+            panel.show()
+        host.splitter.restoreState(self.previousSplitter)
+        if self.wasEditing:
+            host.skin.setChecked(True)
+            currentView = (host.phone, host.view.currentText(), host.face.target)
+            if self.editorView == currentView:
+                host.face.zoom = self.editorZoom
+                host.face.pan = self.editorPan
+                host.face.drawing = self.editorPoints
+            self.editorPoints = []
+        host.face.update()
+        host.face.setFocus()
 
     def initialRow(self):
         if self.settings.value("rememberPhone", True, type=bool):

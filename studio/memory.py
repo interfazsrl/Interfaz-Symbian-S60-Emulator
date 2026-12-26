@@ -7,7 +7,7 @@ import tomllib
 from dataclasses import dataclass, replace
 from functools import lru_cache
 
-from studio_memory import DEFAULT_MB, MAX_MB
+from studio_memory import DEFAULT_MB, maximumPhoneMb
 
 from . import devices
 
@@ -56,7 +56,9 @@ def phoneMb(phone, data=None):
         return 0
     if data is None:
         data = load()
-    return valid(data.get(phone.profileId), DEFAULT_MB[phone.engine], MAX_MB)
+    # Treat oversized saved settings from older releases as Default on the next boot.
+    maximum = maximumPhoneMb(phone.engine)
+    return valid(data.get(phone.profileId), DEFAULT_MB[phone.engine], maximum)
 
 
 @dataclass(frozen=True)

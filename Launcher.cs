@@ -6,7 +6,7 @@ using System.Windows.Forms;
 
 [assembly: AssemblyTitle("Interfaz Symbian S60 Emulator")]
 [assembly: AssemblyProduct("Interfaz Symbian S60 Emulator")]
-[assembly: AssemblyVersion("0.3.2.0")]
+[assembly: AssemblyVersion("0.3.3.0")]
 
 internal static class Launcher
 {

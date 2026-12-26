@@ -84,9 +84,47 @@ class MemoryTest(TestCase):
         dialog = MemoryDialog(None, N95)
         dialog.board.custom.click()
         dialog.board.amount.setValue(8000)
-        self.assertEqual(dialog.board.value(), 1024)
+        self.assertEqual(dialog.board.value(), 896)
         dialog.reject()
         self.assertEqual(memory.phoneMb(N95), 0)
+
+    def testExistingOversizedPhoneRamFallsBackWithoutResettingOtherSettings(self):
+        settings = self.temp / "memory.json"
+        settings.write_text(
+            '{"srm320":1024,"srm320.external":1024,"engine":8192,"srm132":1024,'
+            '"srm320.resources":{"graphics":"host"}}'
+        )
+        original = settings.read_bytes()
+        self.assertEqual(Runner(N95).memory, 0)
+        self.assertEqual(memory.engineMb(), 8192)
+        self.assertEqual(memory.storageMb(N95)[1], 1024)
+        self.assertEqual(Runner(N73).memory, 1024)
+        dialog = MemoryDialog(None, N95)
+        self.assertTrue(dialog.board.default.isChecked())
+        self.assertEqual(dialog.board.amount.value(), 168)
+        self.assertEqual(dialog.board.amount.maximum(), 896)
+        dialog.reject()
+        with self.assertRaises(ValueError):
+            memory.save(N95, 897, 8192)
+        self.assertEqual(settings.read_bytes(), original)
+        memory.save(N95, 896, 8192)
+        self.assertEqual(Runner(N95).memory, 896)
+        self.assertEqual(memory.load()["srm320.resources"], {"graphics": "host"})
+
+    def testN93UsesItsOwnRamRange(self):
+        phone = MODELS["RM-55"]
+        (self.temp / "memory.json").write_text('{"srm55":512,"srm320":512}')
+        self.assertEqual(Runner(phone).memory, 0)
+        self.assertEqual(Runner(N95).memory, 512)
+        dialog = MemoryDialog(None, phone)
+        self.assertTrue(dialog.board.default.isChecked())
+        self.assertEqual(dialog.board.amount.value(), 128)
+        self.assertEqual(dialog.board.amount.maximum(), 256)
+        dialog.board.custom.click()
+        dialog.board.amount.setValue(256)
+        dialog.commit()
+        self.assertEqual(Runner(phone).memory, 256)
+        self.assertEqual(Runner(N95).memory, 512)
 
     def testBridgeInvocation(self):
         memory.save(N95, 256, 0)

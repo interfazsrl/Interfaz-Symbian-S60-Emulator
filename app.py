@@ -280,6 +280,7 @@ class Studio(QMainWindow):
         self.ram = self.menu.addAction("Resources", self.memoryDialog)
         self.rom = self.menu.addAction("Import ROM", self.importRom)
         self.romFolder = self.menu.addAction("Open ROM folder", self.openRomFolder)
+        self.deletePhone = self.menu.addAction("Delete virtual phone", self.deleteVirtualPhone)
         self.package = self.menu.addAction("Install package", self.installDialog)
         self.explorer = self.menu.addAction("File explorer", self.openFiles)
         self.ringtones = self.menu.addAction("Ringtones", self.openRingtones)
@@ -351,7 +352,7 @@ class Studio(QMainWindow):
         self.romPatches = self.menu.addAction("Offline ROM patches", openOfflineRomPatches)
         for section in (
             (self.rom,),
-            ("Files", self.explorer, self.ringtones, self.package, self.romFolder),
+            ("Files", self.explorer, self.ringtones, self.package, self.romFolder, self.deletePhone),
             (self.ram,),
             (
                 "Controls",
@@ -701,6 +702,7 @@ class Studio(QMainWindow):
         self.rom.setEnabled(not busy and (bool(phone.engine) or early_import.handles(phone)))
         self.romFolder.setVisible(bool(stored))
         self.romFolder.setEnabled(not busy)
+        self.deletePhone.setEnabled(ready and not busy and self.profileError is None)
         self.packageState()
         from studio.runner import CAMERA_MODELS
 
@@ -795,6 +797,7 @@ class Studio(QMainWindow):
                 self.camera,
                 self.bluetooth,
                 self.rom,
+                self.deletePhone,
             ):
                 action.setEnabled(False)
         if running:
@@ -887,6 +890,25 @@ class Studio(QMainWindow):
         dialog = FirmwareDialog(self, self.phone)
         if dialog.exec() and dialog.pairs:
             self.launch("build", dialog.pairs, dialog.version)
+        dialog.deleteLater()
+
+    def deleteVirtualPhone(self):
+        from studio.phone_removal import RemovalDialog, available, readSelection
+
+        if not available(self):
+            self.report("Stop the phone and close its tools first.")
+            return
+        try:
+            selected = readSelection(self.phone)
+        except (ValueError, OSError) as error:
+            QMessageBox.warning(self, "Delete virtual phone", str(error))
+            return
+        self.release()
+        dialog = RemovalDialog(self, selected)
+        if dialog.exec():
+            self.record("Storage", "Deleted " + selected.instance)
+            self.state()
+            self.refreshPeers()
         dialog.deleteLater()
 
     def setInternet(self, enabled):

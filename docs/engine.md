@@ -98,7 +98,16 @@ The N93 recorder saves silent 640 × 480 Motion JPEG clips in an MP4 container u
 
 The emulator builds a camera adapter locally and uses a separate boot image. Your imported firmware files stay unchanged. Preview and still capture support vary by model and firmware. On N95 models the viewfinder can stay black after taking a photo. Close Camera and open it again if that happens.
 
+## Delete one virtual phone
+
+Stop the phone and choose **Files > Delete virtual phone**. Check the model, product code and firmware version before you confirm. This permanently deletes the selected instance, including apps, internal storage, virtual memory cards of all sizes and snapshots. Other firmware versions, phone profiles, skins and the original Phoenix files stay in place.
+
+Use **Import ROM** to start over. To restore the supplied artwork and key regions, select a view and choose **Skin > Restore default**. Export your custom skin first if you want to keep a separate copy.
+
 ## Troubleshooting
+
+- For startup issues, open the emulator and run `docs/support/Startup report.cmd`. Select a phone if prompted. The report is saved beside the executable.
+- Under **Resources > RAM**, use **Default** for the Nokia N93 (128 MB) or N95 8GB (168 MB) if a custom value causes startup problems. Oversized settings from older versions now use the default automatically.
 
 - Run `& ".\Setup Engine.cmd" --check` in PowerShell to check the host requirements without starting the engine.
 - If an existing QEMU installation is incomplete, repair it using the [QEMU installer](https://www.qemu.org/download/#windows) and rerun setup. Both `qemu-img.exe` and `qemu-system-x86_64.exe` are required.

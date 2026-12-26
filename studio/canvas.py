@@ -23,6 +23,7 @@ class Face(QWidget):
         self.setAttribute(Qt.WA_OpaquePaintEvent)
         self._background = QImage()
         self._backgroundKey = None
+        self.fullScreen = False
         self.setMinimumSize(250, 360)
         self.turn = False
         self.n95Landscape = None
@@ -265,6 +266,14 @@ class Face(QWidget):
         return [[min(1.0, max(0.0, coordinate)) for coordinate in pair] for pair in shifted]
 
     def drawBackground(self, painter, geometry):
+        if self.fullScreen:
+            painter.fillRect(self.rect().adjusted(0, 0, 1, 1), Qt.black)
+        else:
+            self.drawGradient(painter)
+        if not self.image.isNull():
+            self.drawImage(painter, geometry, self.image)
+
+    def drawGradient(self, painter):
         backgroundGradient = QRadialGradient(
             self.width() / 2, self.height() * 0.48, max(self.height(), self.width()) * 0.76
         )
@@ -279,8 +288,6 @@ class Face(QWidget):
             bottomColor = "#e6e3df"
         backgroundGradient.setColorAt(1, QColor(bottomColor))
         painter.fillRect(self.rect().adjusted(0, 0, 1, 1), backgroundGradient)
-        if not self.image.isNull():
-            self.drawImage(painter, geometry, self.image)
 
     def paintEvent(self, event):
         displayPainter = QPainter(self)
@@ -295,6 +302,7 @@ class Face(QWidget):
             self.quarters(),
             pixelRatio,
             night(),
+            self.fullScreen,
         )
         hints = QPainter.Antialiasing | QPainter.SmoothPixmapTransform
         if self._backgroundKey != key:

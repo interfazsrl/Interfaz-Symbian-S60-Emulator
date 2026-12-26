@@ -131,18 +131,23 @@ def regions(path, phone):
     return templateFor(path, phone) or generatedTemplateFor(path, phone)
 
 
-def defaultPhoto(phone, view):
+def defaultPhoto(phone, view, *, bundledOnly=False):
     name = preferred(phone, view)
     if not name:
         return None
-    choices = [folder / (name + ".png") for folder in _artworkDirs()]
-    if name in ORIGINALS:
-        choices.append(PHOTOS / ORIGINALS[name])
+    if bundledOnly:
+        choices = [BUNDLED_SKINS / (name + ".png")]
+    else:
+        choices = [folder / (name + ".png") for folder in _artworkDirs()]
+        if name in ORIGINALS:
+            choices.append(PHOTOS / ORIGINALS[name])
     for path in choices:
         if path.is_file():
             zones = regions(path, phone)
             if zones:
                 return path, zones
+    if bundledOnly:
+        raise ValueError("The default skin for this view is missing or damaged.")
     return None
 
 

@@ -107,6 +107,11 @@ TOPICS = (
                 "Click Add profile, then open Import ROM from the menu. Supply firmware for the new product code. "
                 "Compatibility depends on the hardware and firmware version.",
             ),
+            (
+                "Delete a virtual phone",
+                "Stop the phone and choose Files > Delete virtual phone. Confirm the model and firmware. "
+                "This erases that instance and its storage. The model and skins stay in the list.",
+            ),
         ),
     ),
     (
@@ -120,6 +125,10 @@ TOPICS = (
             (
                 "Keyboard mapping",
                 "Open Help > Keyboard shortcuts for this phone. Change assignments under Controls > Keyboard mapping.",
+            ),
+            (
+                "Full screen",
+                "Choose View > Full screen. Click Exit full screen in the top left to return.",
             ),
             (
                 "Default navigation",
@@ -327,6 +336,10 @@ TOPICS = (
             (
                 "Save the skin",
                 "Click Save to keep the skin on this PC. Choose Export to save the photo and the key map together in a file.",
+            ),
+            (
+                "Restore a view",
+                "Select the view and click Restore default to load its original artwork and key regions.",
             ),
         ),
     ),

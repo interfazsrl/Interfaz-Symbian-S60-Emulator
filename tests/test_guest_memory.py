@@ -10,7 +10,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 from studio.devices import PHONES, ROOT, modelFolder
-from studio_memory import DEFAULT_MB, MAX_MB, configure
+from studio_memory import DEFAULT_MB, MAX_MB, configure, maximumPhoneMb
 
 with patch.object(sys, "path", [str(ROOT / "vendor/qembian/tools"), *sys.path]):
     import instance
@@ -77,13 +77,27 @@ class GuestMemoryTests(unittest.TestCase):
         self.assertEqual(DEFAULT_MB[model.partition("@")[0]], default)
         if model.partition("@")[0] == "nokia-n95-rm159":
             original["overrides"] = {"board": {"display": {"line_pitch_turned": 1280}}}
-        for megabytes in (default, default + 1, MAX_MB):
+        for megabytes in (default, default + 1, maximumPhoneMb(model)):
             self.assertEqual(configure(name, model, megabytes), megabytes)
             saved = instance.read(name)
             self.assertEqual(saved["overrides"]["board"]["ram_mb"], megabytes)
             self.assertEqual(instance.profile(saved)["board"]["ram_mb"], megabytes)
         self.assertEqual(configure(name, model, 0), default)
         self.assertEqual(instance.read(name), original)
+
+    def testOversizedN95RamIsRejectedAndDefaultRestoresTheBoard(self):
+        file = self.create(overrides={"board": {"ram_mb": 1024, "vram_mb": 8}})
+        original = file.read_bytes()
+        for version in ("20.0.016", "35.0.001"):
+            variant = MODEL + "@" + version + "-ifz-012345abcdef"
+            self.assertEqual(maximumPhoneMb(variant), 896)
+            for size in (897, 960, 1024):
+                with self.assertRaisesRegex(ValueError, "168 to 896"):
+                    configure("test", variant, size)
+                self.assertEqual(file.read_bytes(), original)
+        self.assertEqual(configure("test", MODEL, 0), 168)
+        self.assertEqual(instance.read("test")["overrides"]["board"], {"vram_mb": 8})
+        self.assertEqual(maximumPhoneMb("nokia-n95-rm159"), 1024)
 
     def testN95LandscapePitchOnDefaultBootAndRamChanges(self):
         model = "nokia-n95-rm159"
@@ -128,7 +142,7 @@ class GuestMemoryTests(unittest.TestCase):
         self.usage.assert_called_once_with("/dev/shm")
         existing = file.read_bytes()
         self.usage.return_value.free = 512 * 1024 * 1024 - 1
-        for size in (512, 1024):
+        for size in (512, 896):
             with self.assertRaisesRegex(ValueError, "511 MiB"):
                 configure("test", MODEL, size)
             self.assertEqual(file.read_bytes(), existing)

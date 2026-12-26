@@ -17,6 +17,8 @@ NAME = "Interfaz Symbian S60 Emulator"
 VERSION = runpy.run_path(str(ROOT / "studio/__init__.py"))["__version__"]
 PYTHON = "3.13.11"
 PY_SHA256 = "1ec066fb61ba5e8c73e29e048cd07c26850f74585e3a116005135b31b8004890"
+# Existing updaters allow support tools under docs, but reject new top-level files.
+SUPPORT_FILES = {"startup_report.py", "tools/Startup report.cmd"}
 EXTRAS = {
     "studio.ico",
     "Setup Engine.cmd",
@@ -35,7 +37,7 @@ def digest(path):
 
 
 def include(file):
-    if file.as_posix() in EXTRAS:
+    if file.as_posix() in EXTRAS or file.as_posix() in SUPPORT_FILES:
         return True
     if len(file.parts) == 1:
         return file.name in {"app.py", "bridge.py", "machine.py", "setup_engine.py"} or (
@@ -62,6 +64,12 @@ def include(file):
     return file.parts[:3] == ("vendor", "qembian", "models") and file.suffix == ".toml"
 
 
+def packageDestination(path):
+    if path.as_posix() in SUPPORT_FILES:
+        return Path("docs/support") / path.name
+    return path
+
+
 def frontend(out):
     if f'AssemblyVersion("{VERSION}.0")' not in (ROOT / "Launcher.cs").read_text(encoding="utf-8"):
         raise ValueError("Update the launcher version before packaging.")
@@ -72,10 +80,11 @@ def frontend(out):
             sourceFile = ROOT / path
             if sourceFile.is_symlink() or not sourceFile.resolve().is_relative_to(ROOT):
                 raise ValueError(f"Unexpected link: {path}")
-            (out / path.parent).mkdir(exist_ok=True, parents=True)
-            shutil.copyfile(sourceFile, out / path)
-    for name in EXTRAS:
-        if not (out / name).is_file():
+            destination = out / packageDestination(path)
+            destination.parent.mkdir(exist_ok=True, parents=True)
+            shutil.copyfile(sourceFile, destination)
+    for name in EXTRAS | SUPPORT_FILES:
+        if not (out / packageDestination(Path(name))).is_file():
             raise FileNotFoundError(name)
     if len(list((out / "assets/skins").glob("*.png"))) < 25:
         raise ValueError("Missing default artwork.")
@@ -190,15 +199,19 @@ def main():
             shutil.copyfile(package, destination / package.name)
         environment = dict(os.environ, QT_QPA_PLATFORM="offscreen")
         test = """
+from pathlib import Path
+
 import app
 import pycdlib
 import paramiko
+import runpy
 import setup_engine
 import studio.camera
 import studio.help_dialog
 import studio.developer
 import studio.phone_files
 import studio.package_dialog
+import studio.phone_removal
 import studio.recorder
 import studio.rom_patches
 from studio.phone_menu import DrawerItem
@@ -207,6 +220,9 @@ import studio.ringtones
 from vendor.qembian.tools import fiasco
 
 assert studio.camera.QCamera is not None
+report = runpy.run_path("docs/support/startup_report.py")
+assert report["root"] == Path.cwd()
+assert report["local"] == Path.cwd() / ".local"
 
 application = app.QApplication([])
 window = app.Studio()
@@ -214,6 +230,9 @@ assert window.phone == app.PHONES[0]
 assert [action.text() for action in window.menuBar().actions()] == ["File", "Edit", "View", "Help"]
 assert window.list.count() >= 16 and all(phone.files for phone in app.PHONES)
 assert window.windowTitle().endswith("v" + app.__version__)
+assert window.workspace.fullScreen.text() == "Full screen"
+assert window.deletePhone.text() == "Delete virtual phone"
+assert studio.phone_removal.helperBundle()
 developerSection, developerGroup = window.menu.sections["Developer Options"]
 developerButtons = developerGroup.findChildren(DrawerItem)
 assert window.romPatches.text() == "Offline ROM patches"
