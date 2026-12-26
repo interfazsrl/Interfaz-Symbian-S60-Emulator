@@ -1,7 +1,6 @@
 """Local build appliance. No services exposed outside loopback, no shared host disks."""
 
 import io
-import os
 import socket
 import subprocess
 import sys
@@ -10,7 +9,8 @@ from pathlib import Path
 
 import paramiko
 
-from studio import engine_disk
+from studio import engine_disk, host_check
+from studio.qemu_runtime import QEMU_VERSION
 
 ROOT = Path(__file__).resolve().parent
 ENGINE_DIRECTORY = ROOT / ".local" / "vm"
@@ -19,18 +19,7 @@ QEMU_PROGRAMS = ("qemu-img.exe", "qemu-system-x86_64.exe")
 
 
 def qemuFolder():
-    default = Path(os.environ["ProgramFiles"]) / "qemu"
-    if sys.platform == "win32" and not all((default / name).is_file() for name in QEMU_PROGRAMS):
-        import winreg
-
-        try:
-            with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, r"SOFTWARE\QEMU") as key:
-                location = Path(winreg.QueryValueEx(key, "Install_Dir")[0])
-            if location.is_absolute() and location.is_dir():
-                return location
-        except (OSError, TypeError):
-            pass
-    return default
+    return ROOT / ".local/qemu" / QEMU_VERSION
 
 
 QEMU_DIRECTORY = qemuFolder()
@@ -127,6 +116,27 @@ def startEngine():
     launch(ENGINE_DIRECTORY, engineMb() or ENGINE_DEFAULT)
 
 
+def whpxStartupFailure(detail):
+    # Only the final QEMU error can justify a retry. The launch marker always names WHPX.
+    message = detail.strip().rpartition("\n")[2].lower()
+    if any(
+        reason in message
+        for reason in (
+            "failed to initialize whpx",
+            "invalid accelerator whpx",
+            "whpx: no accelerator found",
+            "whpx: failed to",
+            "whpx: could not",
+            "whpx: cannot",
+            "whpx is not available",
+        )
+    ):
+        return True
+    if "whpx" in message and "kernel-irqchip" in message:
+        return any(reason in message for reason in ("not found", "unsupported", "not supported"))
+    return False
+
+
 def launch(folder, memory, *, provision=False):
     # Only the empty staging appliance may download build dependencies.
     if provision and (
@@ -143,18 +153,11 @@ def launch(folder, memory, *, provision=False):
     # Let WHPX deliver the guest's timer interrupts. With userspace APIC,
     # 1 ms sleeps can stretch to a full Windows timer tick (about 16 ms).
     # Retain the compatible WHPX and software paths on older hosts.
-    commandArguments = [
-        QEMU_DIRECTORY / "qemu-system-x86_64.exe",
-        "-name",
-        "Interfaz-Symbian-S60-Emulator",
-        "-machine",
-        "pc",
-        "-accel",
-        "whpx,kernel-irqchip=on",
-        "-accel",
-        "whpx,kernel-irqchip=off",
-        "-accel",
-        "tcg,thread=multi",
+    accelerators = ["tcg,thread=multi"]
+    if host_check.hasWhpx(QEMU_DIRECTORY):
+        accelerators = ["whpx,kernel-irqchip=on", "whpx,kernel-irqchip=off", *accelerators]
+    machineType = host_check.selectMachine(QEMU_DIRECTORY)
+    options = [
         "-m",
         str(memory),
         "-smp",
@@ -173,23 +176,40 @@ def launch(folder, memory, *, provision=False):
         "-nic",
         f"user,restrict={restrict},model=virtio-net-pci,hostfwd=tcp:127.0.0.1:{PORT}-:22",
     ]
-    with (folder / "vm.log").open("wb") as out:
-        process = subprocess.Popen(
-            commandArguments,
-            cwd=folder,
-            stdin=subprocess.DEVNULL,
-            stdout=out,
-            stderr=out,
-            creationflags=subprocess.CREATE_NO_WINDOW
-            | subprocess.CREATE_NEW_PROCESS_GROUP
-            | subprocess.NORMAL_PRIORITY_CLASS,
-        )
-    (folder / "pid").write_text(str(process.pid))
-    time.sleep(2)
-    if process.poll() is not None:
-        raise RuntimeError((folder / "vm.log").read_text(errors="replace")[-500:])
-    print("VM", process.pid)
-    return process
+    log = folder / "vm.log"
+    for accelerator in accelerators:
+        commandArguments = [
+            QEMU_DIRECTORY / "qemu-system-x86_64.exe",
+            "-name",
+            "Interfaz-Symbian-S60-Emulator",
+            "-machine",
+            machineType,
+            "-accel",
+            accelerator,
+            *options,
+        ]
+        with log.open("wb") as out:
+            out.write(f"Interfaz accelerator: {accelerator}\n".encode("ascii"))
+            out.flush()
+            process = subprocess.Popen(
+                commandArguments,
+                cwd=folder,
+                stdin=subprocess.DEVNULL,
+                stdout=out,
+                stderr=out,
+                creationflags=subprocess.CREATE_NO_WINDOW
+                | subprocess.CREATE_NEW_PROCESS_GROUP
+                | subprocess.NORMAL_PRIORITY_CLASS,
+            )
+        (folder / "pid").write_text(str(process.pid))
+        time.sleep(2)
+        status = process.poll()
+        if status is None:
+            print("VM", process.pid)
+            return process
+        detail = log.read_text(errors="replace")[-500:]
+        if status == 0 or not accelerator.startswith("whpx,") or not whpxStartupFailure(detail):
+            raise RuntimeError(detail)
 
 
 def connect(folder=None):

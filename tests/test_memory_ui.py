@@ -170,6 +170,10 @@ class MemoryTest(TestCase):
 
     def testEngineUsesSavedAllocationAndHasDefault(self):
         self.enterContext(patch.object(machine.engine_disk, "prepareDisk"))
+        self.enterContext(patch.object(machine.host_check, "hasWhpx", return_value=True))
+        self.enterContext(
+            patch.object(machine.host_check, "selectMachine", return_value="pc-i440fx-11.2")
+        )
         (self.temp / "work.qcow2").touch()
         self.enterContext(patch.object(machine, "ENGINE_DIRECTORY", self.temp))
         sock = self.enterContext(patch.object(machine.socket, "socket"))
@@ -184,7 +188,8 @@ class MemoryTest(TestCase):
             args = popen.call_args.args[0]
             self.assertEqual(args[args.index("-m") + 1], expected)
             self.assertEqual(args[args.index("-accel") + 1], "whpx,kernel-irqchip=on")
-            self.assertIn("whpx,kernel-irqchip=off", args)
+            self.assertEqual(args.count("-accel"), 1)
+            self.assertEqual(args[args.index("-machine") + 1], "pc-i440fx-11.2")
 
     def testButtonAccessibleAtBothWidths(self):
         applyStyle(self.app)

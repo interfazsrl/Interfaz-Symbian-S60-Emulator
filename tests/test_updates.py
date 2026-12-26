@@ -1,7 +1,9 @@
 """Synthetic releases and disposable installs. No live download or launch."""
 
+import gc
 import hashlib
 import json
+import ssl
 import subprocess
 import threading
 from io import BytesIO
@@ -9,6 +11,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest import TestCase
 from unittest.mock import Mock, patch
+from urllib.error import HTTPError, URLError
 from zipfile import ZipFile, ZipInfo
 
 from PySide6.QtCore import Qt
@@ -158,6 +161,8 @@ class UpdateDialogTests(TestCase):
         cls.app = QApplication.instance() or QApplication([])
 
     def setUp(self):
+        # Release cyclic Qt test fixtures on the GUI thread before starting a worker.
+        gc.collect()
         self.host = QWidget()
         self.host.worker = None
         self.host.windows = {self.host}
@@ -178,6 +183,87 @@ class UpdateDialogTests(TestCase):
             self.assertFalse(self.dialog.close())
             self.finish()
             self.assertFalse(self.dialog.isVisible())
+
+    def testRateLimitAndCertificateErrorsOfferOfficialReleasesWithoutRetry(self):
+        limited = HTTPError(updates.API, 403, "", {"X-RateLimit-Remaining": "0"}, None)
+        certificate = URLError(ssl.SSLCertVerificationError("private details"))
+        for error, expected in ((limited, "request limit"), (certificate, "certificate")):
+            with (
+                self.subTest(expected=expected),
+                patch.object(updates, "fetch", side_effect=error) as fetch,
+                patch.object(updates.QDesktopServices, "openUrl") as openUrl,
+            ):
+                self.dialog.check()
+                self.finish()
+                fetch.assert_called_once_with(updates.API)
+                self.assertIn(expected, self.dialog.status.text())
+                self.assertNotIn("private details", self.dialog.status.text())
+                self.assertEqual(self.dialog.action.text(), "Open releases")
+                openUrl.assert_not_called()
+                self.dialog.action.click()
+                openUrl.assert_called_once_with(updates.QUrl(updates.WEB))
+
+    def testCheckRetriesOnceAndAllowsCancellationDuringWait(self):
+        def cancelWait(seconds):
+            self.dialog.abort.set()
+            return True
+
+        unavailable = HTTPError(updates.API, 503, "", {}, None)
+        with (
+            patch.object(updates, "latest", side_effect=[unavailable, self.release]) as latest,
+            patch.object(self.dialog.abort, "wait", return_value=False) as wait,
+        ):
+            self.dialog.check()
+            self.finish()
+            self.assertEqual(latest.call_count, 2)
+            self.assertIn(VERSION, self.dialog.status.text())
+            wait.assert_called_once()
+            latest.side_effect = URLError(TimeoutError())
+            latest.reset_mock()
+            self.dialog.check()
+            self.finish()
+            self.assertEqual(latest.call_count, 2)
+            self.assertIn("timed out", self.dialog.status.text())
+            wait.side_effect = cancelWait
+            latest.reset_mock()
+            self.dialog.check()
+            self.finish()
+            latest.assert_called_once()
+            self.assertFalse(self.dialog.isVisible())
+
+    def testShortDownloadRestartsCleanlyAndHashMismatchStops(self):
+        data = package()
+        digest = hashlib.sha256(data).hexdigest()
+        checksum = f"{digest}  {NAME}\n".encode()
+        self.dialog.release = updates.Release(VERSION, URL, len(data), "sha256:" + digest)
+        for damaged in (False, True):
+            if damaged:
+                responses = [BytesIO(checksum), BytesIO(b"x" + data[1:])]
+            else:
+                responses = [
+                    BytesIO(checksum),
+                    BytesIO(data[:-1]),
+                    BytesIO(checksum),
+                    BytesIO(data),
+                ]
+            with (
+                self.subTest(damaged=damaged),
+                TemporaryDirectory() as folder,
+                patch.object(updates.machine, "ROOT", Path(folder)),
+                patch.object(updates, "fetch", side_effect=responses) as fetch,
+                patch.object(self.dialog.abort, "wait", return_value=False),
+                patch.object(updates, "handoff") as handoff,
+            ):
+                self.dialog.start()
+                self.finish()
+                self.assertEqual(fetch.call_count, len(responses))
+                if damaged:
+                    handoff.assert_not_called()
+                    self.assertIn("verification", self.dialog.status.text())
+                    self.assertFalse(list(Path(folder).iterdir()))
+                else:
+                    handoff.assert_called_once()
+                    self.assertEqual(list(Path(folder).iterdir()), [self.dialog.stage])
 
     def testConfirmBeforeDownloadingAndRequireIdle(self):
         with (

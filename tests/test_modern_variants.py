@@ -3,6 +3,7 @@
 import io
 import os
 import shutil
+import subprocess
 import sys
 import unittest
 import warnings
@@ -13,7 +14,7 @@ from unittest.mock import patch
 
 from studio.devices import ROOT
 from studio_memory import configure
-from studio_modern import buildModern
+from studio_modern import CompositionFailure, buildModern, runFirmwareBuild
 
 VENDOR = ROOT / "vendor/qembian"
 with patch.object(sys, "path", [str(VENDOR / "tools"), *sys.path]):
@@ -152,6 +153,110 @@ class ModernVariantTests(unittest.TestCase):
             self.assertEqual(target["firmware"]["identity"]["sw"]["type_code"], "RM-505")
             self.assertEqual(target["board"], original["board"])
             self.assertEqual(device.load(MODEL), original)
+
+    def testE51CoreIdentityAndVersionStaySeparateFromTheN95Template(self):
+        template = "nokia-n95-8gb-rm320"
+        profile = "200.34.36-ifz-012345abcdef"
+        files = {
+            "core": "rm244_2003436_prd.c00",
+            "rofs2": "rm244_2003436_prd.v05",
+            "uda": "rm244_2003436.01U",
+        }
+        self.prepare(template, profile, files)
+        original = device.load(template)
+        self.softwareVersion["type_code"] = "RM-244"
+        with self.assertRaisesRegex(
+            ValueError, r"reports RM-244 200\.34\.36\. Expected RM-244 2003436"
+        ):
+            buildModern(
+                template, "2003436-ifz-012345abcdef", self.inbox, files, self.guestRun, "RM-244"
+            )
+        with patch.dict(self.softwareVersion, type_code="RM-320"):
+            with self.assertRaisesRegex(ValueError, "reports RM-320 .*Expected RM-244"):
+                buildModern(template, profile, self.inbox, files, self.guestRun, "RM-244")
+        with patch.dict(self.softwareVersion, clear=True):
+            with self.assertRaisesRegex(ValueError, "sw.txt"):
+                buildModern(template, profile, self.inbox, files, self.guestRun, "RM-244")
+        self.assertFalse(self.calls)
+        buildModern(template, profile, self.inbox, files, self.guestRun, "RM-244")
+        variant = device.load(template + "@" + profile)
+        self.assertEqual(variant["firmware"]["store"], "RM-244/200.34.36~ifz-012345abcdef")
+        self.assertEqual(variant["device"]["type_code"], "RM-244")
+        self.assertEqual(device.load(template), original)
+
+    def testOnlyConfirmedOverlapChangesThePrivateLayoutAndFailedRetryRestoresIt(self):
+        template = "nokia-n95-8gb-rm320"
+        profile = "200.34.36-ifz-012345abcdef"
+        files = {"core": "rm244_2003436_prd.c00", "rofs2": "rm244_2003436_prd.v05"}
+        self.prepare(template, profile, files)
+        self.softwareVersion["type_code"] = "RM-244"
+        target = template + "@" + profile
+        overlay = self.models / template / "firmware" / profile / "firmware.toml"
+        original = device.load(template)
+        builds = []
+        overlap = (
+            "our kernel-side files overlap the firmware image (user side from 0x80002000 "
+            'to 0x80004000): test@0x80002200; pad our kernel side past the firmware (kernel.place = "after-firmware")'
+        )
+
+        def attempt(*arguments):
+            self.guestRun(*arguments)
+            if arguments[2] == "build":
+                builds.append(device.load(target)["kernel"].get("place"))
+                if failures:
+                    raise CompositionFailure(failures.pop(0))
+
+        failures = ["ROM bases differ"]
+        with self.assertRaisesRegex(CompositionFailure, "ROM bases differ"):
+            buildModern(template, profile, self.inbox, files, attempt, "RM-244")
+        initial = overlay.read_bytes()
+        self.assertEqual(builds, [None])
+        failures = [overlap, "ROFS error"]
+        with self.assertRaisesRegex(CompositionFailure, "ROFS error"):
+            buildModern(template, profile, self.inbox, files, attempt, "RM-244")
+        self.assertEqual(builds[-2:], [None, "after-firmware"])
+        self.assertEqual(overlay.read_bytes(), initial)
+        self.assertFalse(overlay.with_suffix(".tmp").exists())
+        failures = [overlap]
+        buildModern(template, profile, self.inbox, files, attempt, "RM-244")
+        self.assertEqual(builds[-2:], [None, "after-firmware"])
+        self.assertEqual(device.load(target)["kernel"]["place"], "after-firmware")
+        self.assertEqual(device.load(template), original)
+        failures = [overlap]
+        with self.assertRaises(CompositionFailure):
+            buildModern(template, profile, self.inbox, files, attempt, "RM-244")
+
+    def testCompositionFailureRequiresFreshNestedLogAndCurrentCommand(self):
+        root = self.inbox.parent
+        path = root / "build/logs/device-compose.txt"
+        path.parent.mkdir(parents=True)
+        path.write_text("Old error")
+        arguments = ("python3", "tools/device.py", "build", "example", "--kernel")
+        marker = f"device.py: python3 -I failed (1), see {path}"
+
+        def failedBuild(command, stdout, **options):
+            if replaceLog:
+                path.write_text("patch 1234abcd: dead -> beef\nROM bases differ\n")
+            print(failureLine, file=stdout, flush=True)
+            raise subprocess.CalledProcessError(2, command)
+
+        with (
+            (root / "instance.log").open("a") as log,
+            patch("studio_modern.subprocess.run", side_effect=failedBuild),
+        ):
+            replaceLog = False
+            failureLine = marker
+            with self.assertRaises(subprocess.CalledProcessError):
+                runFirmwareBuild(arguments, log, root)
+            replaceLog = True
+            failureLine = "device.py: another stage failed"
+            with self.assertRaises(subprocess.CalledProcessError):
+                runFirmwareBuild(arguments, log, root)
+            path.unlink()
+            failureLine = marker
+            with self.assertRaisesRegex(CompositionFailure, "ROM bases differ"):
+                runFirmwareBuild(arguments, log, root)
+        self.assertNotIn("dead", (root / "instance.log").read_text())
 
     def test808DesktopGraphicsAreLocalToEachImport(self):
         self.prepare(

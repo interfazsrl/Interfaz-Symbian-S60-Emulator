@@ -22,7 +22,7 @@ from PySide6.QtGui import QImage
 import machine
 from guest.rom_camera93 import CAMERA_BOARDS
 
-from . import resources
+from . import __version__, environment, installation, resources
 from .audio import PhoneAudio
 from .devices import DATA, ROOT
 from .memory import phoneMb, storageMb
@@ -51,23 +51,46 @@ _startupLock = threading.Lock()
 _warmup = None
 
 
-def warmEngine(phones):
-    """Hide cold appliance startup behind the phone picker on installed systems."""
+def warmEngine(phones, report=None, *, force=False):
+    """Run local checks off the GUI thread, sharing the normal startup lock."""
     global _warmup
-    if not machine.ready() or not any(phone.engine and phone.state.is_file() for phone in phones):
+    if _warmup and _warmup.is_alive():
+        return None
+    start = machine.ready() and (
+        force or any(phone.engine and phone.state.is_file() for phone in phones)
+    )
+    if not start and report is None:
         return False
 
     def prepare():
+        facts = {}
+        errors = {}
+        stage = "local"
         try:
-            with connect():
-                pass
-        except Exception:
-            # A user action can retry and show the actual engine error.
+            installation.verifyLocal(ROOT, machine.QEMU_DIRECTORY)
+            facts.update(environment.hostFacts(ROOT, machine.QEMU_DIRECTORY))
+            facts["local"] = "Passed"
+            if not start:
+                return
+            stage = "space"
+            with connect() as client:
+                facts["space"] = "Passed"
+                if report is not None:
+                    facts.update(
+                        environment.hostFacts(ROOT, machine.QEMU_DIRECTORY, connected=True)
+                    )
+                    errors = environment.checkAll(client, facts)
+        except Exception as error:
+            facts[stage] = "Failed"
+            errors[stage] = str(error)
             logging.exception("Background engine startup")
+        finally:
+            if report is not None:
+                report(facts, errors)
 
     _warmup = threading.Thread(target=prepare, name="Engine startup")
     _warmup.start()
-    return True
+    return start
 
 
 def connect(cancelled=None, *, required=0):
@@ -145,6 +168,7 @@ def poweroff():
 
 
 class Runner(QThread):
+    engineChecked = Signal(dict, dict)
     debugLines = Signal(list)
     debugPaused = Signal(bool)
     debugPanic = Signal()
@@ -171,6 +195,8 @@ class Runner(QThread):
         self.model = model
         self.action = action
         self.pairs = pairs or []
+        self.environmentChecks = []
+        self.componentHashes = []
         if action == "build":
             self.version, self.variant = (model.version, "")
         else:
@@ -539,6 +565,10 @@ class Runner(QThread):
                         publishHelper(fileTransfer, ROOT / "guest" / lcd, "engine/models/" + lcd)
             if self.action == "build":
                 publishHelper(fileTransfer, ROOT / "studio_product.py", "engine/studio_product.py")
+                if not self.model.legacy:
+                    publishHelper(
+                        fileTransfer, ROOT / "studio_modern.py", "engine/studio_modern.py"
+                    )
             if self.action == "run" and not self.model.legacy:
                 publishHelper(fileTransfer, ROOT / "guest/studio_net.py", "engine/studio_net.py")
                 publishHelper(
@@ -621,7 +651,6 @@ class Runner(QThread):
                 for sourceName in helpers:
                     publishHelper(fileTransfer, ROOT / "guest" / sourceName, "engine/" + sourceName)
             elif self.action == "build" and self.variant:
-                publishHelper(fileTransfer, ROOT / "studio_modern.py", "engine/studio_modern.py")
                 if self.model.boardCode == "RM-807":
                     publishHelper(fileTransfer, ROOT / "guest/build_khr.sh", "engine/studio-khr.sh")
             omap = self.model.engine == "nokian70" or (
@@ -738,6 +767,8 @@ class Runner(QThread):
 
     def selectBuild(self):
         # Never route a different language or build into an existing phone's drives.
+        self.componentHashes.clear()
+        selection = variantId(self.model, self.version, self.pairs, self.componentHashes)
         try:
             original = self.model.stockMatch([sourcePath for sourcePath, _ in self.pairs])
         except ValueError:
@@ -749,8 +780,19 @@ class Runner(QThread):
             or original != self.pairs
             or self.version != self.model.version
         ):
-            self.variant = variantId(self.model, self.version, self.pairs)
+            self.variant = selection
         self.engine, self.instance = route(self.model, self.version, self.variant)
+
+    def diagnosticHeader(self):
+        lines = [
+            f"Interfaz {__version__} | {self.action} | {self.model.code} | {self.version}",
+            f"Profile: {self.engine}",
+            *self.environmentChecks,
+        ]
+        if self.componentHashes:
+            for (role, _), checksum in zip(roles(self.model), self.componentHashes):
+                lines.append(f"{role} SHA256: {checksum}")
+        return "\n".join(lines) + "\n"
 
     def stream(self, ssh, pool):
         if self.action == "build":
@@ -884,9 +926,17 @@ class Runner(QThread):
         code = channel.recv_exit_status()
         if code != 0 or (action == "run" and not self.stopping):
             _, out, _ = ssh.exec_command("tail -n 25 " + self.instance + ".log", timeout=6)
-            detail = out.read().decode(errors="replace") + "\n" + diag.decode(errors="replace")
+            currentError = diag.decode(errors="replace")
+            previousOutput = out.read().decode(errors="replace")
+            lastLine = currentError.rstrip().rpartition("\n")[2]
+            if action == "build" and lastLine.startswith("ValueError: "):
+                # Input validation can fail before the first log write.
+                previousOutput = ""
+            detail = self.diagnosticHeader() + previousOutput + "\n" + currentError
             (DATA / "last-error.txt").write_text(detail, encoding="utf-8")
             latest = detail.rsplit(" python3 tools/sydb/sydb.py --instance ", 1)[-1]
+            if action == "build":
+                latest = latest.rsplit(" python3 tools/device.py build ", 1)[-1]
             if "No space left on device" in latest:
                 raise RuntimeError(
                     "The local emulator disk is full. Free space in the emulator before retrying. See .local/last-error.txt for details."
@@ -900,13 +950,18 @@ class Runner(QThread):
                     ),
                     "",
                 )
-                if "ModuleNotFoundError:" in detail:
+                if lastLine.startswith("ValueError: "):
+                    cause = lastLine.removeprefix("ValueError: ")
+                elif lastLine.startswith("studio_modern.CompositionFailure: "):
+                    cause = lastLine.partition(": ")[2]
+                    cause = "ROM composition failed. " + cause[:190]
+                elif "ModuleNotFoundError:" in detail:
                     cause = detail.split("ModuleNotFoundError:")[-1].splitlines()[0]
                 raise RuntimeError(
                     "Could not import "
                     + model.code
                     + ". "
-                    + cause[-230:]
+                    + cause[:230]
                     + "\nSee .local/last-error.txt for details."
                 )
             raise RuntimeError(
@@ -931,6 +986,47 @@ class Runner(QThread):
                 "Firmware " + self.version + " is ready for " + model.displayName + "."
             )
 
+    def checkedJob(self):
+        self.message.emit("Checking engine...")
+        verified = False
+        facts = {}
+        stage = "local"
+        try:
+            self.environmentChecks = installation.verifyLocal(ROOT, machine.QEMU_DIRECTORY)
+            facts["local"] = "Passed"
+            required = sum(Path(path).stat().st_size for path, _ in self.pairs)
+            stage = "space"
+            with connect(required=required) as ssh:
+                facts["space"] = "Passed"
+                if self.action in ("build", "run"):
+                    facts.update(
+                        environment.hostFacts(ROOT, machine.QEMU_DIRECTORY, connected=True)
+                    )
+                    facts.update(environment.readGuestFacts(ssh))
+                    stage = environment.requiredCheck(
+                        legacy=self.model.legacy, building=self.action == "build"
+                    )
+                    checks = environment.verifyFamily(
+                        ssh, facts, legacy=self.model.legacy, building=self.action == "build"
+                    )
+                    self.environmentChecks.extend(checks)
+                    self.environmentChecks.append(
+                        f"Acceleration: {facts['acceleration']}, APIC: {facts['apic']}"
+                    )
+                verified = True
+                self.engineChecked.emit(facts, {})
+                self.job(ssh)
+        except Exception as error:
+            if not verified:
+                facts[stage] = "Failed"
+                self.engineChecked.emit(facts, {stage: str(error)})
+                try:
+                    detail = self.diagnosticHeader() + "Engine check: " + str(error) + "\n"
+                    (DATA / "last-error.txt").write_text(detail, encoding="utf-8")
+                except OSError:
+                    logging.exception("Cannot save the engine check report")
+            raise
+
     def run(self):
         try:
             if self.action == "build" and not self.model.engine:
@@ -941,10 +1037,7 @@ class Runner(QThread):
                     f"Firmware {self.version} imported. No emulated board for {self.model.code} yet."
                 )
                 return
-            self.message.emit("Starting local engine...")
-            required = sum(Path(path).stat().st_size for path, _ in self.pairs)
-            with connect(required=required) as ssh:
-                self.job(ssh)
+            self.checkedJob()
         except Exception as error:
             logging.exception("Session")
             self.failed.emit(str(error))

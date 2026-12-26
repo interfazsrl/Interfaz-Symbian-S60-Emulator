@@ -166,12 +166,19 @@ def verifyInstall(root):
 import app
 import machine
 import sys
+from studio.installation import verifyLocal
+from studio.qemu_runtime import verify
 
 engineReady = machine.ready() and all(
     (machine.QEMU_DIRECTORY / programName).is_file()
     for programName in machine.QEMU_PROGRAMS
 )
 if engineReady:
+    try:
+        verify(machine.QEMU_DIRECTORY)
+    except (OSError, RuntimeError):
+        sys.exit(12)
+    verifyLocal(machine.ROOT, machine.QEMU_DIRECTORY)
     sys.exit(0)
 sys.exit(12)
 """

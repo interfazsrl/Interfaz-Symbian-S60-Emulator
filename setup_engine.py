@@ -23,17 +23,8 @@ import paramiko
 
 import machine
 from guest import mesa_runtime
-
-# QEMU 11.2.0 for Windows x64, pinned to the Windows Package Manager manifest.
-QEMU_URL = "https://qemu.weilnetz.de/w64/2026/qemu-w64-setup-20261218.exe"
-QEMU_HASH = "43314f79211c787b33cbee2647fd7dadeb95d805643c34613279663177a1e64a"
-# Independent transport for the unmodified 11.1.0 x64 installer. Both SHA-256
-# values come from microsoft/winget-pkgs, manifests/s/SoftwareFreedomConservancy/QEMU.
-QEMU_BACKUP_URL = (
-    "https://github.com/dextoros/qemu-runtime/releases/download/"
-    "qemu-11.1.0-20260811/qemu-w64-setup-20260811.exe"
-)
-QEMU_BACKUP_HASH = "f98a8aeb5f7faea9765b6dee28316c266cd179d80354a2fed8e50176f9a2e59f"
+from studio import installation, qemu_runtime
+from studio.host_check import verifyHost
 
 DEBIAN_URL = (
     "https://cloud.debian.org/images/cloud/trixie/20261217-2695/"
@@ -48,6 +39,7 @@ ARCHIVES = ("PDK_4_0a.zip", "arm-2009q3-63-arm-none-symbianelf-i686-pc-linux-gnu
 GUEST = machine.ROOT / "guest"
 SCRIPTS = (
     "bootstrap.sh",
+    "debian-lock.txt",
     "legacy_container.py",
     "build_icons.py",
     "build.sh",
@@ -118,63 +110,16 @@ def download(url, destination):
     raise DownloadError(reason)
 
 
-def prepareQemu(installer):
-    sources = ((QEMU_URL, QEMU_HASH), (QEMU_BACKUP_URL, QEMU_BACKUP_HASH))
-    for url, expected in sources:
-        local = INPUTS / url.rsplit("/", 1)[1]
-        if local.is_file():
-            print(f"Checking local installer {local.name}...")
-            shutil.copyfile(local, installer)
-            break
-    else:
-        for url, expected in sources:
-            if url == QEMU_URL:
-                print("Downloading QEMU 11.2.0...")
-            else:
-                print("Trying the backup download for QEMU 11.1.0...")
-            try:
-                download(url, installer)
-                break
-            except DownloadError as error:
-                print(f"Download failed: {error}")
-        else:
-            raise RuntimeError(
-                "Cannot download QEMU. Check the system date and HTTPS connection. "
-                f"You can also put {QEMU_URL.rsplit('/', 1)[1]} in .local/engine-inputs "
-                "and run Setup Engine.cmd again."
-            )
-    with installer.open("rb") as sourceFile:
-        if hashlib.file_digest(sourceFile, "sha256").hexdigest() != expected:
-            raise RuntimeError("QEMU checksum mismatch. The installer was not run.")
-
-
-def installQemu():
-    with tempfile.TemporaryDirectory(prefix="Interfaz-") as folder:
-        installer = Path(folder) / "qemu-setup.exe"
-        prepareQemu(installer)
-        print("Installing QEMU. Approve the installation prompt to continue.")
-        # Only the verified Windows installer needs elevation. Keep the emulator
-        # and the appliance build in the current user's session.
-        shell = Path(os.environ["SystemRoot"]) / "System32/WindowsPowerShell/v1.0/powershell.exe"
-        command = r"""
-$ErrorActionPreference = 'Stop'
-$installerOptions = @{
-    FilePath = '.\qemu-setup.exe'
-    ArgumentList = '/S'
-    WindowStyle = 'Hidden'
-    PassThru = $true
-}
-$installerProcess = Start-Process @installerOptions -Wait
-exit $installerProcess.ExitCode
-"""
-        status = subprocess.run(
-            [shell, "-NoProfile", "-NonInteractive", "-Command", command], cwd=folder
-        ).returncode
-        if status:
-            raise RuntimeError(
-                "QEMU installation was cancelled or failed. Run Setup Engine.cmd again."
-            )
-    machine.QEMU_DIRECTORY = machine.qemuFolder()
+def ensureQemu(*, install):
+    directory = machine.QEMU_DIRECTORY
+    try:
+        qemu_runtime.verify(directory)
+    except (RuntimeError, OSError):
+        if not install:
+            raise
+        print(f"Installing private QEMU {qemu_runtime.QEMU_VERSION}...")
+        qemu_runtime.install(directory, INPUTS, download)
+        qemu_runtime.verify(directory)
 
 
 def check(*, install=False):
@@ -192,14 +137,7 @@ def check(*, install=False):
             raise RuntimeError("Extract the application on a drive with at least 40 GiB free.")
         if machine.ENGINE_DIRECTORY.exists():
             raise RuntimeError("An existing engine cannot be replaced. Use a clean extraction.")
-    files = [machine.QEMU_DIRECTORY / name for name in machine.QEMU_PROGRAMS]
-    if install and not any(file.exists() for file in files):
-        installQemu()
-    for name in machine.QEMU_PROGRAMS:
-        if not (machine.QEMU_DIRECTORY / name).is_file():
-            if not install:
-                raise RuntimeError(f"Missing {name}. Run Setup Engine.cmd to install QEMU.")
-            raise RuntimeError(f"Incomplete QEMU installation. Missing {name}. See docs/engine.md.")
+    ensureQemu(install=install)
     if machine.ready():
         print("Host dependencies found. Engine:", "installed")
     else:
@@ -352,6 +290,7 @@ def provision():
                     sftp.put(str(path), name)
         if machine.execute(client, "bash bootstrap.sh"):
             raise RuntimeError("Engine setup failed. Correct the reported error and rerun setup.")
+        installation.verifyBothEngines(client)
     folder.rename(machine.ENGINE_DIRECTORY)
     print("Engine installed. Normal startup uses an offline appliance.")
 
@@ -362,11 +301,17 @@ def main():
         "--check", action="store_true", help="Check host prerequisites without starting a VM."
     )
     options = parser.parse_args()
+    print(installation.verifyPackage(machine.ROOT))
     check(install=not options.check)
+    print(verifyHost(machine.ROOT, machine.QEMU_DIRECTORY, requireEngine=machine.ready()))
     if options.check:
         return
     if not machine.ready():
         provision()
+    else:
+        # Check the existing offline engine in place. Never rerun provisioning over phone data.
+        with appliance(machine.ENGINE_DIRECTORY, online=False) as client:
+            installation.verifyBothEngines(client)
     print("You can now open Interfaz Symbian S60 Emulator.")
 
 

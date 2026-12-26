@@ -10,6 +10,7 @@ from . import classic_import, early_import
 from .devices import modelFolder
 
 VERSION = re.compile(r"[0-9]{1,10}(?:\.[0-9]{1,10}){0,6}")
+E51_PRODUCTS = {"RM-244", "RM-426"}
 _PREFIX = re.compile(r"^(rm|rh|ra|rx|nem|nhl)[-_ ]?(\d+[a-z]{0,3})(?=[_\-. ])", re.I)
 _RESERVED = {
     ".pm",
@@ -115,8 +116,29 @@ def identify(phone, path):
     return None
 
 
+def importVersion(phone, text):
+    """Use the E51 software version for both the profile ID and the ROM store."""
+    version = text.strip()
+    if phone.code not in E51_PRODUCTS or phone.legacy or early_import.handles(phone):
+        return version
+    version = re.sub(r"^[vV]\s*", "", version)
+    # Phoenix omits the dots in rm244_2003436_prd.c00. Keep any leading zeros.
+    compact = re.fullmatch(r"([0-9]{3})([0-9]{2})([0-9]{2,3})", version)
+    if compact:
+        return ".".join(compact.groups())
+    return version
+
+
 def _version(phone, path):
     name = Path(path).name.lower()
+    if phone.code in E51_PRODUCTS and not phone.legacy:
+        release = re.match(
+            rf"^(?:{phone.codePattern}|e51)[-_ ]v?"
+            r"([0-9]{7,8}|[0-9]{3}\.[0-9]{2}\.[0-9]{2,3})(?=[_ -]|\.\D|\.\d+u$)",
+            name,
+        )
+        if release:
+            return importVersion(phone, release[1])
     if phone.template:
         # A two-field version may have a trailing pack ID. Match it using
         # the template's rules, but never interpret a donor code as the new phone.
@@ -207,7 +229,10 @@ def prepare(phone, chosen, version=""):
     pairs = []
     used = set()
     detected = firmwareVersion(phone, chosen)
-    version = version.strip() or detected
+    version = importVersion(phone, version) or detected
+    if phone.code in E51_PRODUCTS and not phone.legacy:
+        if not re.fullmatch(r"[0-9]{3}\.[0-9]{2}\.[0-9]{2,3}", version):
+            raise ValueError("Enter the full E51 firmware version, for example 200.34.36.")
     for role, optional in layout:
         if role not in chosen:
             if optional:
@@ -264,7 +289,7 @@ def match(phone, paths):
     return prepare(phone, chosen)
 
 
-def variantId(model, version, pairs):
+def variantId(model, version, pairs, componentHashes=None):
     import hashlib
 
     digest = hashlib.sha256()
@@ -275,7 +300,10 @@ def variantId(model, version, pairs):
     for path, name in pairs:
         digest.update(name.encode() + b"\0")
         with path.open("rb") as sourceFile:
-            digest.update(hashlib.file_digest(sourceFile, "sha256").digest())
+            component = hashlib.file_digest(sourceFile, "sha256")
+            digest.update(component.digest())
+            if componentHashes is not None:
+                componentHashes.append(component.hexdigest())
     return digest.hexdigest()[:12]
 
 

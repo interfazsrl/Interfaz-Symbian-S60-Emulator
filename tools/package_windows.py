@@ -189,6 +189,27 @@ def qtFile(name):
     return any(name in (f"Qt{mod}.pyd", f"Qt6{mod}.dll") for mod in modules)
 
 
+def stageImportTools(folder):
+    """Ship verified offline recovery inputs even from a clean frontend checkout."""
+    from studio import engine_contract
+    from tools import run_tests
+
+    if engine_contract.REVISION != run_tests.REVISION:
+        raise ValueError("The engine revisions for tests and packaging must match.")
+    sourceRoot = ROOT / "vendor/qembian"
+    with tempfile.TemporaryDirectory() as temporary:
+        if not all((sourceRoot / name).is_file() for name in engine_contract.TOOL_HASHES):
+            sourceRoot = Path(temporary) / "qembian"
+            run_tests.checkoutEngine(sourceRoot)
+        for name, expected in engine_contract.TOOL_HASHES.items():
+            source = sourceRoot / name
+            destination = folder / "vendor/qembian" / name
+            if source.is_symlink() or digest(source) != expected:
+                raise ValueError(f"Unexpected Qembian tool: {name}")
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(source, destination)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--out", type=Path, default=ROOT / "dist")
@@ -208,11 +229,14 @@ def main():
         runtime(folder, cache)
         sys.path.insert(0, str(ROOT))
         from setup_engine import graphicsPackages
+        from studio import installation
 
+        stageImportTools(folder)
         destination = folder / "guest/mesa"
         destination.mkdir()
         for package in graphicsPackages(cache / "mesa"):
             shutil.copyfile(package, destination / package.name)
+        installation.writeManifest(folder, {VERSION: installation.inventory(folder)})
         environment = dict(os.environ, QT_QPA_PLATFORM="offscreen")
         test = """
 from pathlib import Path
@@ -232,6 +256,10 @@ import studio.recorder
 import studio.rom_patches
 from studio.phone_menu import DrawerItem
 import studio.updates
+from studio.installation import verifyPackage
+from studio.host_check import verifyRuntime
+verifyPackage(Path.cwd())
+verifyRuntime(Path.cwd())
 import studio.ringtones
 from vendor.qembian.tools import fiasco
 

@@ -19,6 +19,7 @@ import paramiko
 import machine
 import setup_engine as setup
 from guest import legacy_container, mesa_runtime
+from studio import qemu_runtime
 
 
 class SetupTests(unittest.TestCase):
@@ -30,6 +31,12 @@ class SetupTests(unittest.TestCase):
         self.enterContext(patch.object(machine, "STAGING", self.stage))
         self.enterContext(patch.object(setup, "INPUTS", self.temp / "inputs"))
         self.enterContext(patch.object(machine.time, "sleep"))
+        self.machineType = self.enterContext(
+            patch.object(machine.host_check, "selectMachine", return_value="pc-i440fx-11.2")
+        )
+        self.whpx = self.enterContext(
+            patch.object(machine.host_check, "hasWhpx", return_value=True)
+        )
         self.popen = self.enterContext(patch.object(machine.subprocess, "Popen"))
         self.popen.return_value.poll.return_value = None
         self.popen.return_value.pid = 1
@@ -38,15 +45,44 @@ class SetupTests(unittest.TestCase):
         self.stage.mkdir()
         machine.launch(self.stage, 5120, provision=True)
         setupArgs = self.popen.call_args.args[0]
+        self.assertEqual(setupArgs[setupArgs.index("-machine") + 1], "pc-i440fx-11.2")
         self.assertIn("restrict=off", setupArgs[-1])
         self.assertIn("hostfwd=tcp:127.0.0.1:", setupArgs[-1])
         self.engineDirectory.mkdir()
         machine.launch(self.engineDirectory, 5120)
-        self.assertIn("restrict=on", self.popen.call_args.args[0][-1])
+        runtimeArgs = self.popen.call_args.args[0]
+        self.assertIn("restrict=on", runtimeArgs[-1])
+        self.assertIn("whpx,kernel-irqchip=on", runtimeArgs)
+        self.assertEqual(runtimeArgs.count("-accel"), 1)
+        self.assertEqual(runtimeArgs[runtimeArgs.index("-machine") + 1], "pc-i440fx-11.2")
         for path in (self.stage, self.engineDirectory):
             with self.assertRaises(RuntimeError):
                 machine.launch(path, 5120, provision=True)
         self.assertEqual(self.popen.call_count, 2)
+
+    def testSoftwareOnlyHostsSkipUnsupportedWhpxArguments(self):
+        self.engineDirectory.mkdir()
+        self.whpx.return_value = False
+        machine.launch(self.engineDirectory, 5120)
+        arguments = self.popen.call_args.args[0]
+        self.assertFalse(any("whpx" in str(argument) for argument in arguments))
+        self.assertIn("tcg,thread=multi", arguments)
+        self.assertEqual(
+            (self.engineDirectory / "vm.log").read_bytes(),
+            b"Interfaz accelerator: tcg,thread=multi\n",
+        )
+
+    def testProbeFailureLeavesTheLogIntact(self):
+        self.engineDirectory.mkdir()
+        machine.launch(self.engineDirectory, 5120)
+        self.machineType.assert_called_once_with(machine.QEMU_DIRECTORY)
+        log = self.engineDirectory / "vm.log"
+        log.write_text("previous session")
+        self.machineType.side_effect = RuntimeError("Cannot identify QEMU.")
+        with self.assertRaisesRegex(RuntimeError, "Cannot identify"):
+            machine.launch(self.engineDirectory, 5120)
+        self.popen.assert_called_once()
+        self.assertEqual(log.read_text(), "previous session")
 
     def testExistingInstallPreserved(self):
         self.engineDirectory.mkdir()
@@ -55,11 +91,19 @@ class SetupTests(unittest.TestCase):
         self.assertTrue(machine.ready())
         with (
             patch.object(setup, "check"),
+            patch.object(setup, "verifyHost") as verifyHost,
+            patch.object(setup, "appliance") as offline,
+            patch.object(setup.installation, "verifyBothEngines") as verifyBoth,
             patch.object(sys, "argv", ["setup_engine.py"]),
             patch.object(setup, "provision") as bootstrap,
         ):
             setup.main()
             bootstrap.assert_not_called()
+            verifyHost.assert_called_once_with(
+                machine.ROOT, machine.QEMU_DIRECTORY, requireEngine=True
+            )
+            offline.assert_called_once_with(self.engineDirectory, online=False)
+            verifyBoth.assert_called_once_with(offline.return_value.__enter__.return_value)
         self.popen.assert_not_called()
 
     def testMissingInstallExplainsNextStep(self):
@@ -68,39 +112,14 @@ class SetupTests(unittest.TestCase):
             machine.startEngine()
         self.popen.assert_not_called()
 
-    def testQemuDownloadVerifiedBeforeInstallAndExistingToolsReused(self):
-        data = b"installer fixture"
-        qemu = self.temp / "tools"
-        qemu.mkdir()
-
-        def fakeSetup(args, cwd):
-            self.assertEqual((Path(cwd) / "qemu-setup.exe").read_bytes(), data)
-            self.assertIn("Start-Process", args[-1])
-            self.assertIn("-Wait", args[-1])
-            for name in machine.QEMU_PROGRAMS:
-                (qemu / name).touch()
-            return subprocess.CompletedProcess(args, 0)
-
+    def testWrongQemuIsReplacedAndMatchingToolsReused(self):
         with (
-            patch.object(machine, "QEMU_DIRECTORY", qemu),
-            patch.object(machine, "qemuFolder", return_value=qemu),
-            patch.object(shutil, "disk_usage", return_value=Mock(free=50 * 1024**3)),
-            patch.object(setup, "QEMU_HASH", hashlib.sha256(data).hexdigest()),
-            patch(
-                "urllib.request.urlopen", side_effect=[io.BytesIO(b"invalid"), io.BytesIO(data)]
-            ) as get,
-            patch.object(subprocess, "run", side_effect=fakeSetup) as launch,
+            patch.object(qemu_runtime, "verify", side_effect=[RuntimeError(), None, None]),
+            patch.object(qemu_runtime, "install") as install,
         ):
-            with self.assertRaisesRegex(RuntimeError, "Setup Engine.cmd"):
-                setup.check()
-            get.assert_not_called()
-            with self.assertRaisesRegex(RuntimeError, "checksum mismatch"):
-                setup.check(install=True)
-            launch.assert_not_called()
-            setup.check(install=True)
-            setup.check(install=True)
-            launch.assert_called_once()
-            self.assertEqual(get.call_count, 2)
+            setup.ensureQemu(install=True)
+            setup.ensureQemu(install=True)
+        install.assert_called_once_with(machine.QEMU_DIRECTORY, setup.INPUTS, setup.download)
 
     def testExpiredCertificateRetriesWithVerifiedSystemHttps(self):
         curl = self.temp / "System32/curl.exe"
@@ -111,7 +130,7 @@ class SetupTests(unittest.TestCase):
 
         def retry(args, **kwargs):
             self.assertEqual(args[0], curl)
-            self.assertEqual(args[-1], setup.QEMU_URL)
+            self.assertEqual(args[-1], qemu_runtime.QEMU_URL)
             self.assertEqual(args[args.index("--proto-redir") + 1], "=https")
             self.assertNotIn("--insecure", args)
             self.assertIn("--disable", args)
@@ -121,73 +140,41 @@ class SetupTests(unittest.TestCase):
         expired = urllib.error.URLError(ssl.SSLCertVerificationError("certificate has expired"))
         with (
             patch.dict(os.environ, SystemRoot=str(self.temp)),
-            patch.object(setup, "QEMU_HASH", hashlib.sha256(data).hexdigest()),
             patch("urllib.request.urlopen", side_effect=expired),
             patch.object(subprocess, "run", side_effect=retry) as client,
         ):
-            setup.prepareQemu(installer)
+            qemu_runtime.obtain(
+                qemu_runtime.QEMU_URL,
+                hashlib.sha256(data).hexdigest(),
+                installer,
+                setup.INPUTS,
+                setup.download,
+            )
             client.assert_called_once()
             self.assertEqual(installer.read_bytes(), data)
 
-    def testBackupDownloadMustMatchItsOwnHash(self):
-        data = b"backup installer"
-        installer = self.temp / "install.exe"
+    def testInstallNeverUsesASecondVersionWhenTheDownloadFails(self):
         with (
-            patch.dict(os.environ, SystemRoot=str(self.temp)),
-            patch.object(setup, "QEMU_BACKUP_HASH", hashlib.sha256(data).hexdigest()),
-            patch(
-                "urllib.request.urlopen",
-                side_effect=[
-                    TimeoutError(),
-                    io.BytesIO(data),
-                    TimeoutError(),
-                    io.BytesIO(b"invalid"),
-                ],
-            ) as get,
+            patch.object(
+                setup, "download", side_effect=setup.DownloadError("connection failed")
+            ) as download,
+            patch.object(machine, "QEMU_DIRECTORY", self.temp / "qemu/11.2.0"),
         ):
-            setup.prepareQemu(installer)
-            self.assertEqual(installer.read_bytes(), data)
-            self.assertEqual(get.call_args.args[0], setup.QEMU_BACKUP_URL)
-            with self.assertRaisesRegex(RuntimeError, "checksum mismatch"):
-                setup.installQemu()
-        self.popen.assert_not_called()
-
-    def testLocalQemuIsVerifiedWithoutNetwork(self):
-        setup.INPUTS.mkdir()
-        local = setup.INPUTS / setup.QEMU_URL.rsplit("/", 1)[1]
-        data = b"local installer"
-        installer = self.temp / "install.exe"
-        with (
-            patch.object(setup, "QEMU_HASH", hashlib.sha256(data).hexdigest()),
-            patch.object(setup, "download") as get,
-        ):
-            local.write_bytes(data)
-            setup.prepareQemu(installer)
-            self.assertEqual(installer.read_bytes(), data)
-            local.write_bytes(b"wrong version")
-            with self.assertRaisesRegex(RuntimeError, "checksum mismatch"):
-                setup.installQemu()
-            get.assert_not_called()
-        self.popen.assert_not_called()
-
-    def testNetworkFailureExplainsLocalQemuRecovery(self):
-        with patch.object(setup, "download", side_effect=setup.DownloadError("connection failed")):
             with self.assertRaisesRegex(RuntimeError, "engine-inputs"):
-                setup.installQemu()
+                setup.ensureQemu(install=True)
+        download.assert_called_once()
+        self.assertEqual(download.call_args.args[0], qemu_runtime.QEMU_URL)
         self.popen.assert_not_called()
 
-    def testCheckOnlyAndPartialInstallNeverInstall(self):
+    def testCheckOnlyNeverInstalls(self):
         with (
-            patch.object(machine, "QEMU_DIRECTORY", self.temp),
-            patch.object(setup, "installQemu") as launch,
+            patch.object(machine, "QEMU_DIRECTORY", self.temp / "missing"),
+            patch.object(qemu_runtime, "install") as launch,
             patch.object(shutil, "disk_usage", return_value=Mock(free=50 * 1024**3)),
             patch.object(sys, "argv", ["setup_engine.py", "--check"]),
         ):
             with self.assertRaisesRegex(RuntimeError, "Missing"):
                 setup.main()
-            (self.temp / machine.QEMU_PROGRAMS[0]).touch()
-            with self.assertRaisesRegex(RuntimeError, "Incomplete"):
-                setup.check(install=True)
             launch.assert_not_called()
 
     def testMismatchedDownloadNeverActivated(self):
@@ -236,6 +223,7 @@ class SetupTests(unittest.TestCase):
 
     def testFreshSetupInstallsGraphicsAndAgentToolsWithoutPhoneFirmware(self):
         with (
+            patch.object(setup.installation, "verifyBothEngines") as verifyBoth,
             patch.object(setup, "downloadBase"),
             patch.object(setup, "appliance") as applianceMock,
             patch.object(shutil, "disk_usage", return_value=Mock(free=50 * 1024**3)),
@@ -245,6 +233,7 @@ class SetupTests(unittest.TestCase):
         ):
             setup.provision()
         client = applianceMock.return_value.__enter__.return_value
+        verifyBoth.assert_called_once_with(client)
         sftp = client.open_sftp.return_value.__enter__.return_value
         graphics.assert_called_once_with(sftp)
         files = {call.args[1]: call.args[0].getvalue() for call in sftp.putfo.call_args_list}

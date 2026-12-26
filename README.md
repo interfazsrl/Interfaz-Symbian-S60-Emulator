@@ -10,11 +10,13 @@ Run Symbian S60 on Windows with [Qembian](https://github.com/emgfc/qembian). Cho
 
 [Download for Windows x64](https://github.com/interfazsrl/Interfaz-Symbian-S60-Emulator/releases/latest) | [Engine setup](docs/engine.md)
 
-1. **Download the release ending in `-win-x64.zip`, extract it and run `Setup Engine.cmd`.** Setup installs QEMU if needed and builds the engine with its graphics tools. Stay online until setup finishes. Allow at least 40 GiB of free space.
+1. **Download the release ending in `-win-x64.zip`, extract it and run `Setup Engine.cmd`.** Setup prepares a private copy of QEMU 11.2.0 and builds the engine. Stay online until setup finishes. Allow at least 40 GiB of free space.
 2. Download the matching Nokia firmware files used for flashing with Phoenix. ROMs are not included.
 3. Open **Interfaz Symbian S60 Emulator**, select a phone and choose **Import ROM** from the menu. Select the extracted files, confirm the import and click **Start**.
 
-**Updating from 0.3.0 or earlier?** Close the emulator, wait for the engine to stop and back up your installation. Extract the full Windows ZIP, replacing the application files. Keep the existing `.local` folder next to the executable. For future releases use **Help > Check for updates**.
+**Updating to 0.3.4?** Use **Help > Check for updates** or follow the [manual update steps](docs/engine.md#updates). Keep `.local` and run **Setup Engine.cmd** once if the updater has not already run it. Setup keeps your engine and phone data.
+
+Open **Help > Engine check** to compare your installation with the tested configuration.
 
 For a source checkout, follow [From source](docs/engine.md#from-source).
 

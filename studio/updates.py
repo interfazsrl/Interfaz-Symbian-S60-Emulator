@@ -5,12 +5,16 @@ import json
 import os
 import re
 import shutil
+import socket
+import ssl
 import subprocess
 import sys
 import tempfile
 import threading
 from dataclasses import dataclass
+from http.client import IncompleteRead
 from pathlib import Path
+from urllib.error import HTTPError, URLError
 from urllib.parse import urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
@@ -44,6 +48,44 @@ class GitHubRedirect(HTTPRedirectHandler):
 def fetch(url):
     request = Request(url, headers={"User-Agent": "Interfaz-Symbian-S60-Emulator/" + __version__})
     return build_opener(GitHubRedirect()).open(request, timeout=15)
+
+
+def updateFailure(error, downloading):
+    """Return a short message and whether a second attempt could help."""
+    if isinstance(error, HTTPError):
+        error.close()
+        headers = error.headers or {}
+        if error.code == 429 or (
+            error.code == 403
+            and (headers.get("X-RateLimit-Remaining") == "0" or headers.get("Retry-After"))
+        ):
+            return "GitHub’s request limit was reached. Try again later.", False
+        retry = error.code in (408, 500, 502, 503, 504) and not headers.get("Retry-After")
+        return f"GitHub returned HTTP {error.code}.", retry
+    reason = error
+    if isinstance(error, URLError):
+        reason = error.reason
+    if isinstance(reason, ssl.SSLCertVerificationError):
+        return "Could not verify GitHub’s certificate. Check the system clock.", False
+    if isinstance(reason, ssl.SSLError):
+        return "Could not establish a secure connection to GitHub.", False
+    if isinstance(reason, TimeoutError):
+        return "The connection to GitHub timed out.", True
+    if isinstance(reason, IncompleteRead):
+        return "The download stopped before it finished.", True
+    if isinstance(reason, (ConnectionError, socket.gaierror)):
+        return "Could not reach GitHub. Check your internet connection.", True
+    if isinstance(error, URLError):
+        return "Could not reach GitHub. Check your internet connection.", False
+    if type(error) is ValueError:
+        return str(error), False
+    if downloading:
+        if isinstance(error, PermissionError):
+            return "Cannot write to the emulator folder. Check its permissions.", False
+        return "Could not prepare the update.", False
+    if isinstance(error, (json.JSONDecodeError, KeyError, TypeError, UnicodeError)):
+        return "GitHub returned invalid release information.", False
+    return "Could not check for updates.", False
 
 
 @dataclass(frozen=True)
@@ -104,9 +146,12 @@ def download(root, release, cancel, progress):
                     raise ValueError("Unexpected download size.")
                 archive.write(chunk)
                 digest.update(chunk)
-                progress(archive.tell() * 100 // release.size)
-            if archive.tell() != release.size or digest.hexdigest() != expected:
+                progress(min(99, archive.tell() * 100 // release.size))
+            if archive.tell() != release.size:
+                raise IncompleteRead(b"", release.size - archive.tell())
+            if digest.hexdigest() != expected:
                 raise ValueError("The download failed verification.")
+        progress(100)
         update_apply.extract(stage, release.version, cancel)
         shutil.copyfile(update_apply.__file__, stage / "apply.py")
         return stage
@@ -195,12 +240,12 @@ class UpdateDialog(QDialog):
             super().closeEvent(event)
 
     def check(self):
-        if not self.busy:
-            self.release = None
-            self.start()
         self.show()
         self.raise_()
         self.activateWindow()
+        if not self.busy:
+            self.release = None
+            self.start()
 
     def start(self):
         self.abort.clear()
@@ -222,33 +267,34 @@ class UpdateDialog(QDialog):
         self.task.start()
         self.timer.start(100)
 
+    def recordDownloadProgress(self, value):
+        self.percent = value
+
     def run(self):
-        try:
-            if self.release:
-
-                def recordDownloadProgress(value):
-                    return setattr(self, "percent", value)
-
-                self.stage = download(
-                    machine.ROOT,
-                    self.release,
-                    self.abort,
-                    recordDownloadProgress,
-                )
-            else:
-                self.release = latest()
-        except Exception as errorDetails:
-            if type(errorDetails) is ValueError:
-                self.error = str(errorDetails)
-            else:
-                self.error = "Update failed. Try again later."
+        for attempt in range(2):
+            try:
+                if self.release:
+                    self.stage = download(
+                        machine.ROOT, self.release, self.abort, self.recordDownloadProgress
+                    )
+                else:
+                    self.release = latest()
+                return
+            except Exception as error:
+                message, retry = updateFailure(error, self.release is not None)
+                if attempt == 1 or not retry:
+                    self.error = message
+                    return
+                self.percent = 0
+                if self.abort.wait(1):
+                    return
 
     def poll(self):
         if self.task.is_alive():
             if self.percent == 100:
                 self.status.setText("Preparing update…")
                 self.progress.setRange(0, 0)
-            elif self.percent:
+            elif self.release:
                 self.progress.setValue(self.percent)
             return
         self.timer.stop()
@@ -261,6 +307,8 @@ class UpdateDialog(QDialog):
             self.reject()
         elif self.error:
             self.status.setText(self.error)
+            self.action.setText("Open releases")
+            self.action.show()
         elif self.stage:
             if canInstall(self.host):
                 try:
@@ -285,6 +333,9 @@ class UpdateDialog(QDialog):
         self.adjustSize()
 
     def install(self):
+        if self.error:
+            QDesktopServices.openUrl(QUrl(WEB))
+            return
         if not self.auto:
             QDesktopServices.openUrl(QUrl(WEB + "/tag/v" + self.release.version))
             return

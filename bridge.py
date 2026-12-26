@@ -45,6 +45,10 @@ sess = ["python3", "eka1/tools/ngage_sess.py", "-s", "phone-" + name]
 
 def run(*arguments, check=True):
     print(time.asctime(), *arguments, file=log, flush=True)
+    if mode == "build" and check and arguments[:3] == ("python3", "tools/device.py", "build"):
+        from studio_modern import runFirmwareBuild
+
+        return runFirmwareBuild(arguments, log, HERE)
     return subprocess.run(
         arguments, stdout=log, stderr=subprocess.STDOUT, check=check, stdin=subprocess.DEVNULL
     )
@@ -179,7 +183,12 @@ def stop():
 
 
 if mode == "build":
-    build()
+    import fcntl
+
+    # Modem and import builds share the SDK, staging directories and composer log.
+    with (HERE / "build/.studio-modem.lock").open("a") as buildLock:
+        fcntl.flock(buildLock, fcntl.LOCK_EX)
+        build()
     sys.exit()
 if len(args) >= 6:
     internal, external = (int(args[4]), int(args[5]))

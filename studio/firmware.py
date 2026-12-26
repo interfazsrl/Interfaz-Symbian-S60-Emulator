@@ -19,7 +19,7 @@ from PySide6.QtWidgets import (
 
 from . import early_import, rom_library
 from .design import button, label, panel
-from .variants import firmwareVersion, identify, prepare, roles
+from .variants import firmwareVersion, identify, importVersion, prepare, roles
 
 
 def roleName(role):
@@ -29,6 +29,9 @@ def roleName(role):
 # Friendly examples for profiles whose discovery patterns hide important
 # parts of the filename. These are never used as file filters or validators.
 _EXAMPLES = {
+    ("RM-244", "core"): "rm244_2003436_prd.c00",
+    ("RM-244", "rofs2"): "rm244_2003436_prd.v05",
+    ("RM-244", "uda"): "rm244_2003436.01U",
     ("RM-55", "core"): "RM55PEXXXXXX.C0  or  RM-55_XXXXXXXX_PR.C0R",
     ("RM-55", "rofs2"): "RM55PEXXXXXX.V01  or  RM-55_XXXXXXXX_PR.v01",
     ("RM-55", "uda"): "rm55_XXXXXXX_V2.00.fpsx  or  RM55_XXXXXXXX_U01_uda.fpsx",
@@ -109,8 +112,11 @@ class Checklist:
                 box.clicked.connect(removeSelectedFile)
             self.boxes[role] = box
             detail.addWidget(box)
+            productKey = (phone.code, role)
             hintKey = (phone.boardCode, role)
-            if hintKey in _EXAMPLES:
+            if productKey in _EXAMPLES:
+                example = _EXAMPLES[productKey]
+            elif hintKey in _EXAMPLES:
                 example = phone.example(_EXAMPLES[hintKey])
             else:
                 example = name.replace(phone.version, "XXXXXXXX")
@@ -325,7 +331,7 @@ class FirmwareDialog(QDialog):
             if detected or self.versionEdit.isReadOnly():
                 self.versionEdit.setText(detected)
             self.versionEdit.setReadOnly(bool(detected))
-        self.version = self.versionEdit.text().strip()
+        self.version = importVersion(self.phone, self.versionEdit.text())
         if detected:
             self.versionHint.setText("Detected")
         else:
@@ -365,6 +371,8 @@ class FirmwareDialog(QDialog):
     def confirm(self):
         self.updateSelection()
         if self.pairs:
+            with QSignalBlocker(self.versionEdit):
+                self.versionEdit.setText(self.version)
             self.accept()
 
     def makePicker(self, role=None):

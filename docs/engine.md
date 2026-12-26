@@ -1,13 +1,13 @@
 # Engine setup
 
-**Run Setup Engine.cmd before opening the emulator for the first time.**
+**Run Setup Engine.cmd before the first launch.** If you already have an installation, follow [Updates](#updates).
 
 1. Extract the entire x64 release to a writable folder on a local drive with at least 40 GiB free. Leave additional space for phone data. Python and the desktop libraries are included.
-2. Double-click **Setup Engine.cmd**. Setup reuses an existing QEMU installation. If QEMU is missing, it downloads [QEMU for the host](https://qemu.weilnetz.de/w64/), verifies the installer and starts it. Approve the QEMU installation prompt.
+2. Double-click **Setup Engine.cmd**. Setup verifies the official QEMU installer and extracts QEMU 11.2.0 and its matching `qemu-img` into `.local/qemu/11.2.0`. It needs no administrator privileges and leaves system copies of QEMU alone.
 3. Stay online and leave the window open until the build finishes. This can take a while. The build downloads several gigabytes and uses four virtual CPUs and 5 GiB of RAM. Optional WHPX acceleration can speed up the build.
 4. Open **Interfaz Symbian S60 Emulator**. Select a phone, choose **Import ROM** and supply the matching extracted firmware files used by Nokia Phoenix. The release includes no phone ROMs.
 
-The installer builds [Qembian](https://github.com/emgfc/qembian/tree/debcf0e8758983bef07d370a21ce4217b33b131b) inside a new Debian 13 virtual machine. After setup the engine communicates with the app over local loopback port 29135. Phones start offline by default.
+On a new installation, setup builds [Qembian](https://github.com/emgfc/qembian/tree/debcf0e8758983bef07d370a21ce4217b33b131b) inside a Debian 13 virtual machine. It uses the package versions in `guest/debian-lock.txt` and tries a signed Debian snapshot if the live archive cannot supply them. The engine communicates with the app over local loopback port 29135. Phones start offline by default.
 
 All phones share a sparse engine disk. The initial 128 GiB limit consumes host space as data is written. Smaller disks expand automatically on the next cold start. When less than 8 GiB remains after planned transfers, the next cold start adds 32 GiB.
 
@@ -15,11 +15,16 @@ If a previous version reported `size mismatch in put!`, close all emulator windo
 
 Keep `.local` private. It contains installation-specific keys, the virtual machine and your phone data. Keep a backup before moving or replacing your installation. Running setup again leaves an installed engine in place.
 
-## If QEMU cannot be downloaded
+## If a QEMU download fails
 
-Check the host date and time, then run **Setup Engine.cmd** again. If the first download fails, setup retries with the host HTTPS client and can use a separate mirror of QEMU 11.1.0. Both installers are checked against their own SHA-256 hashes before they run.
+Check the host date and time, then run **Setup Engine.cmd** again. Setup requires exactly QEMU 11.2.0. It stops if it cannot verify that version.
 
-You can also download [QEMU 11.2.0](https://qemu.weilnetz.de/w64/2026/qemu-w64-setup-20261218.exe) on another computer. Save it as `.local/engine-inputs/qemu-w64-setup-20261218.exe` in the emulator folder and run setup again.
+You can supply the files in `.local/engine-inputs/` before running setup. Keep the original filenames.
+
+- [qemu-w64-setup-20261218.exe](https://qemu.weilnetz.de/w64/2026/qemu-w64-setup-20261218.exe) contains the host emulator and disk tool.
+- `7zr.exe` and `7z2606-x64.exe` provide the extraction tools.
+
+Setup checks each file against its expected SHA-256 digest before use. A first installation still needs internet access to build the engine.
 
 ## Graphics and phone tools
 
@@ -27,7 +32,27 @@ Setup installs the Symbian development files and builds the phone tools automati
 
 The 808 uses a private copy of Mesa that supports OpenGL ES 1.1 and newer contexts together. The x64 ZIP includes these libraries. Source installations download the same packages and verify their checksums.
 
-When updating, keep your existing `.local` folder. The emulator prepares the new components on the first start of the affected phone. You do not need a separate Nokia SDK.
+Setup checks both phone engines in place. No separate Nokia SDK is needed.
+
+Before importing, the emulator checks the release files, QEMU, disk space and the tools required by the selected phone. It recovers missing Qembian import tools from verified local copies. It preserves modified tools and reports the mismatch.
+
+## Engine check
+
+Open **Help > Engine check** to compare this PC with the tested configuration. **Check now** starts the installed engine without starting a phone. The checks run locally. A warning in the menu bar opens the same comparison.
+
+- **Different** marks a version, executable or setting that differs from the reference. Some differences, such as the host OS build, are informational. Hover over a shortened SHA-256 value to see it in full.
+- **Pending** means the check has not run. **Unknown** means the value could not be confirmed.
+- **Failed** identifies a prerequisite that needs attention. A failed build check does not prevent an unrelated phone from running.
+
+The host runs the Debian engine with QEMU 11.2.0. The ARM emulators inside Debian have separate version numbers. The app checks acceleration and APIC mode after the engine connects. Software emulation (TCG) can be slower than WHPX.
+
+## Firmware imports
+
+For Nokia E51 custom profiles, choose the product code that matches your files. RM-244 and RM-426 use different firmware. Import ROM reads a compact version such as `2003436` as `200.34.36`. If you enter the version manually, use the full number from the firmware.
+
+For RM-244 using the N95 8GB template, the emulator retries the build with the kernel after the firmware if the two overlap. A custom profile still uses the board of its template. Compatibility depends on the model and firmware.
+
+If an import fails, check `.local/last-error.txt` for the selected profile, firmware checksums and any error reported by the ROM composer.
 
 ## Internet in Symbian
 
@@ -75,7 +100,12 @@ The InstallServer assets are pinned by size and SHA-256. Selection follows the s
 
 ## Updates
 
-Use **Help > Check for updates** in a portable installation. Stop all phones and close extra windows before confirming. The updater verifies the release archive, keeps `.local` in place and runs setup only if QEMU or the engine is missing. In a source checkout, it opens the release page instead of replacing your files.
+**Updating to 0.3.4** requires one run of **Setup Engine.cmd** to prepare the private QEMU installation. Stay online for the download. Setup checks the existing engine in place and keeps your phones.
+
+- **Portable update** — Stop all phones, close extra windows and choose **Help > Check for updates**. Confirm the update. If setup did not run automatically, close the emulator and run **Setup Engine.cmd** once.
+- **Manual update** — Close the emulator, wait for the engine to stop and back up your installation. Extract the full Windows x64 ZIP over the application files. Keep the existing `.local` folder next to the executable. Run **Setup Engine.cmd**.
+
+The updater verifies the archive and retries temporary connection failures once. If a check or download fails, choose **Open releases** to download the ZIP manually. Source checkouts open the release page for updates.
 
 ## Sound
 
@@ -110,7 +140,7 @@ Use **Import ROM** to start over. To restore the supplied artwork and key region
 - Under **Resources > RAM**, use **Default** for the Nokia N93 (128 MB) or N95 8GB (168 MB) if a custom value causes startup problems. Oversized settings from older versions now use the default automatically.
 
 - Run `& ".\Setup Engine.cmd" --check` in PowerShell to check the host requirements without starting the engine.
-- If an existing QEMU installation is incomplete, repair it using the [QEMU installer](https://www.qemu.org/download/#windows) and rerun setup. Both `qemu-img.exe` and `qemu-system-x86_64.exe` are required.
+- If the private QEMU installation is incomplete, close the emulator and run **Setup Engine.cmd**. Both `qemu-img.exe` and `qemu-system-x86_64.exe` must come from the verified release.
 - If setup stops, check the last error in its window. For startup failures, check `vm.log` and `serial.log` under `.local/engine-setup/` during setup or `.local/vm/` after installation. Close any running emulator before retrying.
 - Setup depends on public software archives. If an archive is unavailable, you can supply your own matching copy of `PDK_4_0a.zip` or `arm-2009q3-63-arm-none-symbianelf-i686-pc-linux-gnu.tar.bz2` in `.local/engine-inputs/` and rerun setup. The files must match the checksums in [Qembian's sources.lock](https://github.com/emgfc/qembian/blob/debcf0e8758983bef07d370a21ce4217b33b131b/sources.lock).
 

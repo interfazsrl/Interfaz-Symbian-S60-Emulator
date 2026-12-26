@@ -22,25 +22,25 @@ from PySide6.QtWidgets import (
 from . import __version__
 from .design import applyStyle, button, label, night, themeCss
 from .devices import PHONES
+from .engine_panel import EnginePanel
 from .phone_menu import menuIcon
 from .shortcuts import KeyboardDialog, defaults, loadMap
 
 NOTES = """### What's new
 
-- Fixed blank screens and startup failures caused by oversized phone RAM on the Nokia N93 and N95 8GB. Settings above 256 MB on the N93 or 896 MB on the N95 8GB now fall back to the phone default. Engine RAM stays unchanged.
-- **Files > Delete virtual phone** permanently removes the selected firmware instance and its data after confirmation. The model, skins and original firmware files stay available.
-- **Skin > Restore default** reapplies the original artwork and key regions for the current view.
-- **View > Full screen** shows the phone on a black background. Click **Exit full screen** in the top left to return.
-- **Offline ROM patches** shows the phone name once, with the S60 edition below it.
-- **Startup Report** detects the active phone and shows the RAM used at startup. Run `docs/support/Startup report.cmd` with the emulator open.
+- **Help > Engine check** compares your setup with the tested configuration. Open the warning in the menu bar to see which components differ.
+- Setup uses a private copy of QEMU 11.2.0 and the matching `qemu-img`. New engines use fixed versions of the Debian build tools.
+- The emulator checks release files and build tools before importing firmware. It restores missing Qembian import tools from verified local copies.
+- Nokia E51 imports recognize compact Phoenix versions for RM-244 and RM-426. For RM-244 profiles based on the N95 8GB, the emulator retries the build if the kernel overlaps the firmware. Compatibility varies by firmware.
+- Failed imports show more detail. The updater explains common failures and retries temporary connection errors once.
 
 ### Install or update
 
-**Update** — Stop all phones, close extra windows and choose **Help > Check for updates**. Your existing engine and phone data are kept.
+**Update** — Stop all phones, close extra windows and choose **Help > Check for updates**. If setup does not start automatically, close the emulator and run **Setup Engine.cmd** once. Your engine and phone data stay in place.
 
-**New installation** — Extract the full Windows ZIP and run **Setup Engine.cmd**. ROMs are not included. Use **Import ROM** with the matching Nokia Phoenix firmware files.
+**Manual update** — Close the emulator, wait for the engine to stop and back up your installation. Extract the full Windows x64 ZIP over the application files. Keep `.local` beside the executable and run **Setup Engine.cmd**.
 
-**Manual update** — Close the emulator and wait for the engine to stop. Back up your installation, replace the application files and keep your existing `.local` folder next to the executable."""
+**First installation** — Extract the full Windows x64 ZIP and run **Setup Engine.cmd**. Use **Import ROM** with the matching Nokia Phoenix firmware files. ROMs are not included."""
 
 
 class Workspace:
@@ -116,6 +116,8 @@ class Workspace:
         helpMenu.addSeparator()
         helpMenu.addAction("What's new", self.news)
         helpMenu.addAction("Send feedback", self.feedback)
+        self.engine = EnginePanel(host)
+        helpMenu.addAction("Engine check", self.engine.open)
         helpMenu.addAction("Check for updates", self.checkUpdates)
         helpMenu.addSeparator()
         host.about = helpMenu.addAction("About", host.showAbout)
@@ -209,6 +211,7 @@ class Workspace:
         for window in set(self.host.windows) | {self.host}:
             window.menuButton.setIcon(menuIcon(window.menu.opened))
             window.workspace.theme.setChecked(dark)
+            window.workspace.engine.refresh()
             window.face.update()
             window.list.viewport().update()
             if window.resourceWindow:
@@ -438,6 +441,7 @@ class Workspace:
         dialog.activateWindow()
 
     def shutdown(self):
+        self.engine.close()
         if self.updater:
             self.updater.close()
         for dialog in list(self.dialogs.values()):

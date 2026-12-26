@@ -31,6 +31,8 @@ If you find a technical issue or a conflict, explain its impact and discuss it w
 
 ## Publication
 
+When the owner requests publication, publish the same commit, version tag, release notes, Windows archive and checksum to both GitHub and Interfaz Git. Verify the branch, tag and release files on both services. Keep credentials outside the project.
+
 Keep all user-facing text, documentation and comments in English. Keep the README short.
 Use `python tools/package_windows.py` on a clean Windows checkout to make a release. Test a fresh extraction before publishing it.
 Do not include local paths, private identities, credentials, generated disks, keys, SDKs, firmware, imported profiles or original photo collections. Only curated screenshots belong in `docs/gallery`. Keep source pictures and personal settings out of version control.

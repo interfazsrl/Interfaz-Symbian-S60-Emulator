@@ -15,6 +15,7 @@ from studio.devices import PHONES, Phone
 
 
 class FakeRunner(QObject):
+    engineChecked = Signal(dict, dict)
     activity = Signal(str, str)
     n95Landscape = Signal(bool)
     btState = Signal(int)

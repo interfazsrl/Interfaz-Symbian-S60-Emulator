@@ -8,10 +8,61 @@ in place. The normal Qembian identity and composition checks still apply.
 import hashlib
 import json
 import re
+import stat
+import subprocess
 import tomllib
 from pathlib import Path
 
 from studio_product import productCode
+
+
+class CompositionFailure(RuntimeError):
+    """A failure reported by this invocation of the ROM composer."""
+
+
+def _logIdentity(path):
+    try:
+        info = path.lstat()
+    except OSError:
+        return None
+    if stat.S_ISREG(info.st_mode):
+        return info.st_ino, info.st_size, info.st_mtime_ns
+    return None
+
+
+def runFirmwareBuild(arguments, log, root):
+    """Attach the nested failure before another phone can replace the build log."""
+    composer = root / "build/logs/device-compose.txt"
+    previous = _logIdentity(composer)
+    start = log.tell()
+    try:
+        return subprocess.run(
+            arguments, stdout=log, stderr=subprocess.STDOUT, check=True, stdin=subprocess.DEVNULL
+        )
+    except subprocess.CalledProcessError as error:
+        current = _logIdentity(composer)
+        if error.returncode != 2 or not current or previous == current:
+            raise
+        try:
+            with Path(log.name).open("rb") as source:
+                source.seek(max(start, source.seek(0, 2) - 2048))
+                reason = source.read(2048).decode(errors="replace").rstrip().rpartition("\n")[2]
+            if reason != f"device.py: python3 -I failed (1), see {composer}":
+                raise error
+            with composer.open("rb") as source:
+                source.seek(max(0, current[1] - 8192))
+                detail = source.read(8192).decode(errors="replace").strip()
+        except OSError:
+            raise error
+        if not detail or _logIdentity(composer) != current:
+            raise
+        # A patch diagnostic can contain source bytes. Only retain the reason.
+        detail = re.sub(r"(?m)^patch [0-9a-f]{8}: .+ -> .+\n?", "", detail)
+        detail = re.sub(
+            r"(?m)^(patch [0-9a-f]{8}): expected .*$", r"\1: original bytes differ", detail
+        )
+        print(detail, file=log, flush=True)
+        raise CompositionFailure(detail.strip().rpartition("\n")[2]) from error
 
 
 def _read(path):
@@ -65,11 +116,16 @@ def _checkInputs(inbox, files, board, version, product=None):
         versions = info.get("versions") or {}
         if role == "core":
             softwareVersion = versions.get("sw") or {}
-            if (
-                softwareVersion.get("type_code") != code
-                or identify.norm_version(softwareVersion.get("version")) != version
-            ):
-                raise ValueError(f"The core must identify itself as {code} {version}.")
+            detectedCode = softwareVersion.get("type_code")
+            detectedVersion = identify.norm_version(softwareVersion.get("version"))
+            if not detectedCode or not detectedVersion:
+                raise ValueError(
+                    f"Could not read the core model and version from sw.txt. Expected {code} {version}."
+                )
+            if detectedCode != code or detectedVersion != version:
+                raise ValueError(
+                    f"The core reports {detectedCode} {detectedVersion}. Expected {code} {version}."
+                )
         # Some N95 packs use independent "SPP ..." IDs, and Phoenix often
         # pairs a newer system with an older UDA. Check numeric SW IDs only.
         # E72 customer packs have two numeric release fields, e.g. 091.003.C00.01.
@@ -160,6 +216,40 @@ def _desktopGraphics(board, target, overlay, run):
         run("bash", "studio-khr.sh", "--device", target)
 
 
+def _buildImage(target, product, overlay, run):
+    command = ("python3", "tools/device.py", "build", target, "--kernel")
+    try:
+        run(*command)
+        return
+    except CompositionFailure as error:
+        # Only the composer can establish where this particular firmware starts.
+        # Never change a working profile or retry an unrelated failure.
+        if (
+            product != "RM-244"
+            or not target.startswith("nokia-n95-8gb-rm320@")
+            or not str(error).startswith("our kernel-side files overlap the firmware image (")
+            or not str(error).endswith(
+                'pad our kernel side past the firmware (kernel.place = "after-firmware")'
+            )
+            or "kernel" in _read(overlay)
+        ):
+            raise
+
+    original = overlay.read_bytes()
+    temporary = overlay.with_suffix(".tmp")
+    try:
+        temporary.write_bytes(original + b'\n[kernel]\nplace = "after-firmware"\n')
+        temporary.replace(overlay)
+        try:
+            run(*command)
+        except BaseException:
+            temporary.write_bytes(original)
+            temporary.replace(overlay)
+            raise
+    finally:
+        temporary.unlink(missing_ok=True)
+
+
 def buildModern(model, profile, inbox, files, run, product=None):
     """Build model@profile in the guest, using only the selected inputs."""
     import device
@@ -207,4 +297,4 @@ def buildModern(model, profile, inbox, files, run, product=None):
         temp.replace(overlay)
     run("python3", "tools/fw/inventory.py", "--device", target, "--no-abi")
     _desktopGraphics(board, target, overlay, run)
-    run("python3", "tools/device.py", "build", target, "--kernel")
+    _buildImage(target, code, overlay, run)

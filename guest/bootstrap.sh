@@ -6,20 +6,130 @@ trap 'echo "Engine setup failed at bootstrap.sh line $LINENO" >&2' ERR
 export DEBIAN_FRONTEND=noninteractive GIT_TERMINAL_PROMPT=0
 qembianRevision=debcf0e8758983bef07d370a21ce4217b33b131b
 
-# Cloud images use a mirror list by default. Stick to the Debian CDN and signed indices.
+# Only the staging appliance installs packages. Existing phones stay offline.
 cloud-init status --wait
-sudo sed -i -e 's/Types: deb deb-src/Types: deb/' -e 's/ trixie-backports//' \
-    -e 's@mirror+file:///etc/apt/mirrors/debian.list@https://deb.debian.org/debian@' \
-    -e 's@mirror+file:///etc/apt/mirrors/debian-security.list@https://deb.debian.org/debian-security@' \
-    /etc/apt/sources.list.d/debian.sources
-sudo apt-get -o Acquire::Retries=4 update
-sudo env DEBIAN_FRONTEND=noninteractive apt-get -o Acquire::Retries=4 install -y --no-install-recommends \
-    git curl ca-certificates xz-utils bzip2 unzip patch file podman uidmap slirp4netns fuse-overlayfs \
-    build-essential pkg-config ninja-build python3-venv flex bison libglib2.0-dev libpixman-1-dev \
-    libsdl2-dev libepoxy-dev libslirp-dev libgbm-dev libdrm-dev libavcodec-dev libavutil-dev \
-    libswresample-dev libasound2-dev libpulse-dev libzstd-dev zlib1g-dev libfdt-dev mtools \
-    dosfstools gdb-multiarch libgl1-mesa-dri libegl1 libgles2 xvfb xauth python3-pil \
-    python3-pyqt6 meson python3-setuptools clang llvm lld
+python3 -I -B - "$HOME/debian-lock.txt" <<'DEBIAN_PACKAGES'
+import hashlib
+import re
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+
+LOCK_HASH = "33881833963beddfdcbf4dbeed1fbfe79a44c8b4fbad34a05c4146dfd602fd93"
+SNAPSHOT = "20261222T180000Z"
+
+
+def loadLock(path):
+    content = path.read_bytes()
+    if hashlib.sha256(content).hexdigest() != LOCK_HASH:
+        raise SystemExit("Incorrect Debian package lock. Extract the full release.")
+    packages = {}
+    for line in content.decode("ascii").splitlines():
+        if not line or line.startswith("#"):
+            continue
+        match = re.fullmatch(r"([a-z0-9][a-z0-9+.-]+):(amd64|all)=([0-9a-zA-Z.+:~-]+)", line)
+        if not match or match[1] in packages:
+            raise SystemExit("Invalid Debian package lock.")
+        packages[match[1]] = (match[2], match[3])
+    return packages
+
+
+def missingPackages(packages):
+    report = subprocess.check_output(
+        ["dpkg-query", "-W", r"-f=${Status}\t${Package}:${Architecture}=${Version}\n"],
+        text=True,
+    )
+    pending = packages.copy()
+    for line in report.splitlines():
+        status, _, entry = line.partition("\t")
+        name, _, revision = entry.partition(":")
+        architecture, _, version = revision.partition("=")
+        if status.endswith(" ok installed") and pending.get(name) == (architecture, version):
+            del pending[name]
+    return pending
+
+
+def repositories(snapshot):
+    # Historical metadata has expired. Only the fixed snapshot may use old
+    # metadata. Both sources require signed indices, verified packages and TLS.
+    keyring = "signed-by=/usr/share/keyrings/debian-archive-keyring.gpg"
+    if snapshot:
+        options = f"[{keyring} check-valid-until=no]"
+        base = f"https://snapshot.debian.org/archive/debian/{SNAPSHOT}/"
+        security = f"https://snapshot.debian.org/archive/debian-security/{SNAPSHOT}/"
+    else:
+        options = f"[{keyring}]"
+        base = "https://deb.debian.org/debian/"
+        security = "https://deb.debian.org/debian-security/"
+    return (
+        f"deb {options} {base} trixie main\n"
+        f"deb {options} {base} trixie-updates main\n"
+        f"deb {options} {security} trixie-security main\n"
+    )
+
+
+def matchesLock(plan, pending):
+    planned = {}
+    for line in plan.splitlines():
+        if line.startswith(("Remv ", "Purg ")):
+            return False
+        if not line.startswith("Inst "):
+            continue
+        match = re.match(r"Inst (\S+)(?: \[[^]]+\])? \((\S+?)(?: |\))", line)
+        if not match:
+            return False
+        name, _, architecture = match[1].partition(":")
+        if name not in pending or name in planned:
+            return False
+        if architecture and architecture != pending[name][0]:
+            return False
+        planned[name] = match[2]
+    return planned == {name: version for name, (_, version) in pending.items()}
+
+
+def installPackages(packages):
+    pending = missingPackages(packages)
+    if not pending:
+        return
+    # Never ask APT to change the stock image beyond this exact transaction.
+    targets = [f"{name}={version}" for name, (_, version) in pending.items()]
+    with tempfile.TemporaryDirectory() as folder:
+        source = Path(folder) / "engine.list"
+        apt = [
+            "sudo", "env", "LC_ALL=C", "DEBIAN_FRONTEND=noninteractive", "apt-get",
+            "-o", "Acquire::Retries=4",
+            "-o", "Acquire::Languages=none",
+            "-o", f"Dir::Etc::sourcelist={source}",
+            "-o", "Dir::Etc::sourceparts=-",
+            "-o", "APT::Get::List-Cleanup=false",
+        ]
+        install = ["--no-install-recommends", "--no-remove", "-y", "install", *targets]
+        for snapshot in (False, True):
+            if snapshot:
+                print("Trying the signed Debian snapshot for the pinned packages.", flush=True)
+            source.write_text(repositories(snapshot), encoding="ascii")
+            if subprocess.run([*apt, "--error-on=any", "update"]).returncode:
+                continue
+            preview = subprocess.run(
+                [*apt, "--simulate", *install], stdout=subprocess.PIPE, text=True
+            )
+            if preview.returncode or not matchesLock(preview.stdout, pending):
+                continue
+            if subprocess.run([*apt, "--download-only", *install]).returncode:
+                continue
+            subprocess.run([*apt, "--no-download", *install], check=True)
+            remaining = missingPackages(packages)
+            if remaining:
+                raise SystemExit("Wrong Debian package version for " + next(iter(remaining)))
+            return
+    raise SystemExit("Could not obtain the pinned Debian packages. Check setup output and retry.")
+
+
+if __name__ == "__main__":
+    installPackages(loadLock(Path(sys.argv[1])))
+DEBIAN_PACKAGES
 
 mkdir -p "$HOME/.config/containers" "$HOME/work"
 cat > "$HOME/.config/containers/containers.conf" <<'CONFIG'

@@ -4,7 +4,7 @@ import json
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QApplication, QDialog, QLabel
@@ -15,7 +15,7 @@ from studio.firmware import FirmwareDialog
 from studio.keymap import qcode
 from studio.memory import storageLayout
 from studio.runner import Runner
-from studio.variants import identify, roles, variantId
+from studio.variants import firmwareVersion, identify, roles, variantId
 from studio_variants_legacy import _profile
 
 
@@ -228,6 +228,95 @@ class Profiles(unittest.TestCase):
                 run = Runner(phone, "run")
                 self.assertEqual((build.engine, build.instance), (run.engine, run.instance))
                 self.assertFalse(base.state.exists())
+
+    def e51Dialog(self, names):
+        phone = profiles.addProfile("E51", "RM-244", "RM-320")
+        dialog = FirmwareDialog(None, phone)
+        self.addCleanup(dialog.deleteLater)
+        paths = []
+        for name in names:
+            path = self.root / name
+            path.write_bytes(b"fixture")
+            paths.append(path)
+        dialog.chosen, notice = dialog.merge(reversed(paths))
+        self.assertEqual(notice, "")
+        dialog.updateSelection()
+        return dialog
+
+    def testE51CompactPhoenixVersionReachesTheGuestWithDots(self):
+        names = ["rm244_2003436_prd.c00", "rm244_2003436_prd.v05", "rm244_2003436.01U"]
+        dialog = self.e51Dialog(names)
+        self.assertTrue(dialog.build.isEnabled(), dialog.note.text())
+        self.assertTrue(dialog.versionEdit.isReadOnly())
+        self.assertEqual(dialog.versionEdit.text(), "200.34.36")
+        self.assertEqual([name for path, name in dialog.pairs], names)
+        self.assertEqual(
+            firmwareVersion(dialog.phone, {"core": "RM-244_200.34.36_prd.c00"}), "200.34.36"
+        )
+        self.assertEqual(
+            firmwareVersion(dialog.phone, {"rofs2": dialog.chosen["rofs2"]}), "200.34.36"
+        )
+        self.assertEqual(firmwareVersion(dialog.phone, {"uda": dialog.chosen["uda"]}), "")
+        otherPack = self.root / "rm244_3003456_prd.v05"
+        otherPack.write_bytes(b"fixture")
+        dialog.chosen["rofs2"] = otherPack
+        dialog.updateSelection()
+        self.assertFalse(dialog.build.isEnabled())
+        self.assertIn("300.34.56", dialog.note.text())
+        self.assertIsNone(identify(dialog.phone, "RM-320_35.0.001_PR.C0R"))
+
+    def testE51ManualInputPreservesZerosAndRejectsAPartialVersion(self):
+        dialog = self.e51Dialog(["phone.c00", "language.v05"])
+        self.assertFalse(dialog.versionEdit.isReadOnly())
+        for value in ("200.3", "v200.3", "200343", "200343600"):
+            dialog.versionEdit.setText(value)
+            self.assertFalse(dialog.build.isEnabled())
+        for value in ("2003436", "V 200.34.36", "v2003436"):
+            dialog.versionEdit.setText(value)
+            self.assertTrue(dialog.build.isEnabled(), dialog.note.text())
+            self.assertEqual(dialog.version, "200.34.36")
+        dialog.versionEdit.setText("40034011")
+        dialog.confirm()
+        self.assertEqual(dialog.version, "400.34.011")
+        self.assertEqual(dialog.versionEdit.text(), dialog.version)
+
+    def testE51ImportFailureShowsActualCoreIdentityInsteadOfAnOldLog(self):
+        dialog = self.e51Dialog(["rm244_2003436_prd.c00", "rm244_2003436_prd.v05"])
+        worker = Runner(dialog.phone, "build", dialog.pairs)
+        worker.version = dialog.version
+        worker.upload = Mock()
+        connection = Mock()
+        channel = connection.get_transport.return_value.open_session.return_value
+        channel.recv_ready.return_value = False
+        channel.recv_stderr_ready.side_effect = [True, False]
+        channel.exit_status_ready.return_value = True
+        channel.recv_exit_status.return_value = 1
+        channel.recv_stderr.return_value = (
+            b"Traceback (most recent call last):\n"
+            b"ValueError: The core reports RM-320 35.0.001. Expected RM-244 200.34.36.\n"
+        )
+        previousLog = Mock()
+        previousLog.read.return_value = b"Previous attempt: No space left on device\n"
+        connection.exec_command.return_value = None, previousLog, None
+        with patch("studio.runner.DATA", self.root):
+            with self.assertRaisesRegex(RuntimeError, "reports RM-320 .*Expected RM-244"):
+                worker.stream(connection, None)
+        command = channel.exec_command.call_args.args[0]
+        self.assertIn("nokia-n95-8gb-rm320@200.34.36-ifz-", command)
+        self.assertTrue(command.endswith(" RM-244"))
+        detail = (self.root / "last-error.txt").read_text(encoding="utf-8")
+        self.assertIn("RM-244 | 200.34.36", detail)
+        self.assertIn("core SHA256:", detail)
+        self.assertNotIn("Previous attempt", detail)
+        self.assertFalse(dialog.phone.state.exists())
+        self.assertFalse(dialog.phone.template.state.exists())
+
+    def testE51ProductVariantsCannotShareFirmware(self):
+        first = profiles.addProfile("E51", "RM-244", "RM-320")
+        other = profiles.addProfile("E51", "RM-426", "RM-320")
+        self.assertIsNone(identify(first, "rm426_2013401_prd.c00"))
+        self.assertIsNone(identify(other, "rm244_2003436_prd.c00"))
+        self.assertEqual(firmwareVersion(other, {"core": "rm426_2013401_prd.c00"}), "201.34.01")
 
     def testCustomIdentityAndManualRoleAssignment(self):
         phone = profiles.addProfile("N97", "RM-505", "RM-356")

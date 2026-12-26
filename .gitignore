@@ -7,6 +7,7 @@
 *.pfx
 *.ppk
 *.log
+/Import-report-*.txt
 *.lock
 *.qcow2
 *.vmdk

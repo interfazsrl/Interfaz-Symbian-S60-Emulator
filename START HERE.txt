@@ -1,15 +1,18 @@
 Interfaz Symbian S60 Emulator (x64)
 
-Updating from 0.3.0 or earlier? Close the emulator, wait for the engine to stop
-and back up your installation. Replace the application files with the contents
-of the ZIP. Keep your existing .local folder beside the executable.
-For future releases, use Help > Check for updates.
+Updating to 0.3.4
+
+1. Close the emulator, wait for the engine to stop and back up your installation.
+2. Extract the full ZIP over the application files. Keep the existing .local
+   folder beside the executable. It contains your engine and phone data.
+3. Run Setup Engine.cmd once to prepare the private copy of QEMU 11.2.0.
+   If you used Help > Check for updates and setup already ran, skip this step.
 
 First installation
 
 1. Extract the entire ZIP to a writable drive with at least 40 GiB free.
-2. Double-click Setup Engine.cmd. Approve the installation prompt if QEMU is missing.
-   Stay online and wait until setup says you can open the emulator.
+2. Double-click Setup Engine.cmd. Stay online until setup says you can open
+   the emulator. You do not need to install QEMU separately.
 3. Open Interfaz Symbian S60 Emulator.exe and choose a phone.
 4. Choose Import ROM from the menu beside the phone name. Select the extracted firmware
    files used for flashing your phone with Nokia Phoenix. ROMs are not included.
@@ -27,5 +30,5 @@ starting a phone. Then turn it on in Symbian. Searching for devices in
 Symbian also scans for nearby Bluetooth Classic devices through the host.
 Pair physical devices on the host. See Help > Documentation > Bluetooth for file transfers.
 
-Keep the .local folder with the app. It contains your engine and phone data.
+Use Help > Engine check to compare your installation with the tested setup.
 For setup details, see docs/engine.md.

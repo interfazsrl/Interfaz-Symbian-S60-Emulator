@@ -43,7 +43,7 @@ from studio.library import VIEWS
 from studio.operator_dialog import OperatorDialog, operatorName
 from studio.phone_menu import PhoneMenu, menuIcon
 from studio.profiles import ProfileDialog, loadProfiles
-from studio.runner import Runner, poweroff, warmEngine
+from studio.runner import Runner, poweroff
 from studio.skins import KEYS
 from studio.thumbnails import SkinThumbnails
 from studio.variants import active as activeFirmware
@@ -352,7 +352,14 @@ class Studio(QMainWindow):
         self.romPatches = self.menu.addAction("Offline ROM patches", openOfflineRomPatches)
         for section in (
             (self.rom,),
-            ("Files", self.explorer, self.ringtones, self.package, self.romFolder, self.deletePhone),
+            (
+                "Files",
+                self.explorer,
+                self.ringtones,
+                self.package,
+                self.romFolder,
+                self.deletePhone,
+            ),
             (self.ram,),
             (
                 "Controls",
@@ -696,9 +703,13 @@ class Studio(QMainWindow):
         offlinePatchSupport = supportsOfflinePatches(phone)
         self.romPatches.setEnabled(offlinePatchSupport)
         if offlinePatchSupport:
-            self.romPatches.setToolTip("InstallServer and Open4All offline setup for S60 3rd Edition and S60 5th Edition.")
+            self.romPatches.setToolTip(
+                "InstallServer and Open4All offline setup for S60 3rd Edition and S60 5th Edition."
+            )
         else:
-            self.romPatches.setToolTip("Available only for supported S60 3rd Edition and S60 5th Edition phones.")
+            self.romPatches.setToolTip(
+                "Available only for supported S60 3rd Edition and S60 5th Edition phones."
+            )
         self.rom.setEnabled(not busy and (bool(phone.engine) or early_import.handles(phone)))
         self.romFolder.setVisible(bool(stored))
         self.romFolder.setEnabled(not busy)
@@ -1190,6 +1201,7 @@ class Studio(QMainWindow):
             worker.version = version
         worker.activity.connect(self.record)
         worker.message.connect(self.engineMessage)
+        worker.engineChecked.connect(self.workspace.engine.receive)
         worker.failed.connect(self.failure)
         worker.success.connect(self.result)
         worker.frame.connect(self.showFrame)
@@ -1530,7 +1542,7 @@ def main():
             )
         )
     window.show()
-    window.used = warmEngine(PHONES)
+    window.workspace.engine.check()
     if "--start" in sys.argv and window.start.isEnabled():
         QTimer.singleShot(100, window.start.click)
     sys.exit(app.exec())
