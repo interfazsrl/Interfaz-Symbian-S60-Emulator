@@ -39,6 +39,7 @@ firmwares/
 incoming/
 downloads/
 private/
+offline-patches/
 
 # Original pictures, full desktop captures, and exports
 phone-images/
